@@ -72,11 +72,16 @@ void ExportService::exportXml(const Preset& preset,
     out << "</MixAdvicePreset>\n";
 }
 
+std::uint64_t ExportService::fnv1a64(const std::string& s) {
+    std::uint64_t h = 14695981039346656037ULL;  // 0xcbf29ce484222325
+    for (const unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
+    return h;
+}
+
 namespace {
 
 std::string hashSuffix(const std::string& original) {
-    std::uint64_t h = 1469598103934665603ULL;  // FNV-1a 64
-    for (const unsigned char c : original) { h ^= c; h *= 1099511628211ULL; }
+    const std::uint64_t h = ExportService::fnv1a64(original);
     char buf[16];
     std::snprintf(buf, sizeof buf, "-%08x", static_cast<unsigned>(h & 0xffffffffu));
     return buf;
@@ -104,6 +109,7 @@ std::string ExportService::sanitiseFileName(const std::string& name) {
         r += ok ? c : '_';
     }
     if (r.size() > kMaxStem) { r.resize(kMaxStem); changed = true; }
+    while (!r.empty() && r.back() == '.') { r.pop_back(); changed = true; }  // Windows
     if (r.empty() || r == "." || r == "..") { r = "preset"; changed = true; }
     if (r.front() == '.' || isWindowsReserved(r)) { r.insert(r.begin(), '_'); changed = true; }
     if (changed) r += hashSuffix(name);
@@ -189,13 +195,21 @@ std::string ExportService::exportPreset(const Preset& preset,
     const std::string stem = sanitiseFileName(preset.name);
     fs::path path = fs::path(dir) / (stem + ".xml");
 
-    // A file holding a *different* preset (e.g. case-only clash on a
-    // case-insensitive file system) is never overwritten: use a hashed name.
-    std::error_code ec;
-    if (fs::exists(path, ec)) {
-        const auto existing = audioplugins::common::analysis::PresetIO::load(path.string());
-        if (existing && existing->name != preset.name)
-            path = fs::path(dir) / (stem + hashSuffix(preset.name) + ".xml");
+    // A file that is not this very preset (different preset, corrupt or
+    // foreign XML; e.g. a case-only clash on a case-insensitive file system)
+    // is never overwritten: use a hashed name; if that is taken by something
+    // else too, fail rather than overwrite.
+    auto holdsOther = [&](const fs::path& p) {
+        std::error_code ec;
+        if (!fs::exists(p, ec)) return false;
+        const auto existing = audioplugins::common::analysis::PresetIO::load(p.string());
+        return !existing || existing->name != preset.name;
+    };
+    if (holdsOther(path)) {
+        path = fs::path(dir) / (stem + hashSuffix(preset.name) + ".xml");
+        if (holdsOther(path))
+            throw std::runtime_error("ExportService: refusing to overwrite " + path.string() +
+                                     " (holds another preset or an unreadable file)");
     }
     return exportPresetTo(preset, tracks, path.string());
 }

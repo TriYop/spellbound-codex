@@ -91,8 +91,8 @@ TEST_CASE("StatsService::compute four tracks: even-n median averages two middles
 #include "preset_builder/services/export_service.hpp"
 #include "mastertweak/preset.hpp"
 
-#include <unistd.h>
-
+#include <chrono>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -695,8 +695,10 @@ namespace an = audioplugins::common::analysis;
 
 fs_pb::path freshTmpDir(const std::string& tag) {
     static int counter = 0;
+    static const auto salt = std::to_string(std::random_device{}()) + "_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto d = fs_pb::temp_directory_path() /
-        ("mt_export_" + tag + "_" + std::to_string(::getpid()) + "_" + std::to_string(++counter));
+        ("mt_export_" + tag + "_" + salt + "_" + std::to_string(++counter));
     fs_pb::remove_all(d);
     return d;  // deliberately not created: exportPreset must create it
 }
@@ -866,8 +868,14 @@ TEST_CASE("existing_file_of_a_different_preset_is_not_overwritten") {
 }
 
 TEST_CASE("sanitise_handles_long_reserved_and_dot_names") {
-    CHECK(pb::ExportService::sanitiseFileName(std::string(300, 'a')).size() <= 100 + 9);
-    for (const char* n : {"CON", "nul", "com1", "LPT9", "aux.txt", ".hidden", "..."}) {
+    CHECK(pb::ExportService::sanitiseFileName(std::string(300, 'a')).size() <= 100 + 1 + 9);
+    CHECK(pb::ExportService::sanitiseFileName("CON" + std::string(300, 'a')).size() <= 100 + 1 + 9);
+    {
+        const auto s = pb::ExportService::sanitiseFileName("name...");
+        CHECK(s.back() != '.');
+        CHECK(s != "name");
+    }
+    for (const char* n : {"CON", "nul", "com1", "LPT9", "aux.txt", ".hidden"}) {
         const auto s = pb::ExportService::sanitiseFileName(n);
         CHECK_MESSAGE(s.front() == '_', n);
         CHECK_MESSAGE(s != n, n);
@@ -889,5 +897,41 @@ TEST_CASE("exportPresetTo_writes_v2_fields_at_explicit_path") {
     CHECK(*loaded->integratedLufs == doctest::Approx(-12.f));
     REQUIRE(loaded->truePeakDbtp.has_value());
     CHECK(*loaded->truePeakDbtp == doctest::Approx(-1.f));
+    fs_pb::remove_all(dir);
+}
+
+TEST_CASE("fnv1a64_known_vectors") {
+    CHECK(pb::ExportService::fnv1a64("") == 0xcbf29ce484222325ULL);
+    CHECK(pb::ExportService::fnv1a64("a") == 0xaf63dc4c8601ec8cULL);
+}
+
+TEST_CASE("unparseable_file_at_target_is_preserved") {
+    const auto dir = freshTmpDir("garbage");
+    fs_pb::create_directories(dir);
+    const std::string garbage = "<not a preset";
+    const auto target = dir / "Rock.xml";
+    { std::ofstream(target, std::ios::binary) << garbage; }
+    pb::ExportService svc;
+    const auto p = svc.exportPreset(namedPreset("Rock"), {exportTrack(-18.f)}, dir.string());
+    CHECK(fs_pb::path(p) != target);
+    CHECK(readFileStr(target.string()) == garbage);
+    CHECK(an::PresetIO::load(p)->name == "Rock");
+    fs_pb::remove_all(dir);
+}
+
+TEST_CASE("double_clash_throws_and_overwrites_nothing") {
+    const auto dir = freshTmpDir("dbl");
+    fs_pb::create_directories(dir);
+    const std::string garbage = "garbage";
+    const auto base = dir / "Rock.xml";
+    { std::ofstream(base, std::ios::binary) << garbage; }
+    pb::ExportService svc;
+    const auto first = svc.exportPreset(namedPreset("Rock"), {exportTrack(-18.f)}, dir.string());
+    // Corrupt the hashed file too: both candidates are now unusable.
+    { std::ofstream(first, std::ios::binary) << garbage; }
+    CHECK_THROWS_AS(svc.exportPreset(namedPreset("Rock"), {exportTrack(-18.f)}, dir.string()),
+                    std::runtime_error);
+    CHECK(readFileStr(base.string()) == garbage);
+    CHECK(readFileStr(first) == garbage);
     fs_pb::remove_all(dir);
 }

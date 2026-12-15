@@ -2,6 +2,7 @@
 
 #include "preset_builder/domain/preset.hpp"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,9 @@ public:
     // reserved name, empty) "-" + 8 hex chars of FNV-1a(original name) is
     // appended so distinct names map to distinct files.
     static std::string sanitiseFileName(const std::string& name);
+
+    // FNV-1a 64-bit hash of the bytes of `s` (used for the file-name suffix).
+    static std::uint64_t fnv1a64(const std::string& s);
 };
 
 } // namespace pb
