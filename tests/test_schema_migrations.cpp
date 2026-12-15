@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <filesystem>
+#include <locale>
 #include <stdexcept>
 #include <string>
 
@@ -222,4 +223,27 @@ TEST_CASE("defaultPath uses userRoot and creates the directory") {
     CHECK(fs::is_directory(dirs.userRoot));
     audioplugins::common::analysis::SpellboundDirs none;
     CHECK_THROWS_AS(pb::Database::defaultPath(none), std::runtime_error);
+}
+
+TEST_CASE("optional band width round-trips floats exactly, independent of locale") {
+    pb::Database db(":memory:");
+    pb::SqliteTrackRepository repo(db);
+    auto t = baseTrack("exact");
+    t.analysis.bandWidthDb[0] = -12.3456789f;
+    t.analysis.bandWidthDb[2] = 0.1f;
+    t.analysis.bandWidthDb[5] = 123456.789f;
+
+    const std::locale old = std::locale::global(std::locale::classic());
+    try {  // comma-decimal locale, only if installed on this machine
+        std::locale::global(std::locale("de_DE.UTF-8"));
+    } catch (const std::runtime_error&) {}
+    repo.save(t);
+    auto r = repo.find({"exact"});
+    std::locale::global(old);
+
+    REQUIRE(r.has_value());
+    CHECK(*r->analysis.bandWidthDb[0] == -12.3456789f);
+    CHECK(*r->analysis.bandWidthDb[2] == 0.1f);
+    CHECK(*r->analysis.bandWidthDb[5] == 123456.789f);
+    CHECK_FALSE(r->analysis.bandWidthDb[1].has_value());
 }

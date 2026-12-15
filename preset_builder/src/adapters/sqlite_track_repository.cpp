@@ -1,5 +1,6 @@
 #include "preset_builder/adapters/sqlite_track_repository.hpp"
 
+#include <charconv>
 #include <sqlite3.h>
 #include <sstream>
 #include <stdexcept>
@@ -33,22 +34,31 @@ static std::array<float, 7> jsonToFloatArray(const std::string& s) {
 
 // 7 values separated by ';', an empty slot meaning "absent".
 static std::string optArrayToText(const std::array<std::optional<float>, 7>& a) {
-    std::ostringstream oss;
+    std::string out;
     for (size_t i = 0; i < a.size(); ++i) {
-        if (i > 0) oss << ";";
-        if (a[i]) oss << *a[i];
+        if (i > 0) out += ';';
+        if (a[i]) {
+            char buf[32];
+            // Shortest representation that round-trips exactly; locale-independent.
+            const auto r = std::to_chars(buf, buf + sizeof buf, *a[i]);
+            out.append(buf, r.ptr);
+        }
     }
-    return oss.str();
+    return out;
 }
 
 static std::array<std::optional<float>, 7> textToOptArray(const std::string& s) {
     std::array<std::optional<float>, 7> a{};
-    std::istringstream iss(s);
-    std::string tok;
-    size_t i = 0;
-    while (i < a.size() && std::getline(iss, tok, ';')) {
-        if (!tok.empty()) a[i] = std::stof(tok);
-        ++i;
+    size_t pos = 0;
+    for (size_t i = 0; i < a.size() && pos <= s.size(); ++i) {
+        size_t end = s.find(';', pos);
+        if (end == std::string::npos) end = s.size();
+        if (end > pos) {
+            float v = 0.f;
+            const auto r = std::from_chars(s.data() + pos, s.data() + end, v);
+            if (r.ec == std::errc()) a[i] = v;
+        }
+        pos = end + 1;
     }
     return a;
 }
