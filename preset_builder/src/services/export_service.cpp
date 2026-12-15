@@ -5,7 +5,10 @@
 #include "audioplugins/common/analysis/PresetIO.h"
 
 #include <array>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <fstream>
@@ -69,15 +72,41 @@ void ExportService::exportXml(const Preset& preset,
     out << "</MixAdvicePreset>\n";
 }
 
+namespace {
+
+std::string hashSuffix(const std::string& original) {
+    std::uint64_t h = 1469598103934665603ULL;  // FNV-1a 64
+    for (const unsigned char c : original) { h ^= c; h *= 1099511628211ULL; }
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "-%08x", static_cast<unsigned>(h & 0xffffffffu));
+    return buf;
+}
+
+bool isWindowsReserved(const std::string& stem) {
+    std::string base = stem.substr(0, stem.find('.'));
+    for (char& c : base) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    if (base == "CON" || base == "PRN" || base == "AUX" || base == "NUL") return true;
+    return base.size() == 4 && (base.rfind("COM", 0) == 0 || base.rfind("LPT", 0) == 0) &&
+           base[3] >= '1' && base[3] <= '9';
+}
+
+} // namespace
+
 std::string ExportService::sanitiseFileName(const std::string& name) {
+    constexpr size_t kMaxStem = 100;
     std::string r;
     r.reserve(name.size());
+    bool changed = false;
     for (const char c : name) {
         const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
                         (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok) changed = true;
         r += ok ? c : '_';
     }
-    if (r.empty() || r == "." || r == "..") r = "preset";
+    if (r.size() > kMaxStem) { r.resize(kMaxStem); changed = true; }
+    if (r.empty() || r == "." || r == "..") { r = "preset"; changed = true; }
+    if (r.front() == '.' || isWindowsReserved(r)) { r.insert(r.begin(), '_'); changed = true; }
+    if (changed) r += hashSuffix(name);
     return r;
 }
 
@@ -100,12 +129,11 @@ private:
 
 } // namespace
 
-std::string ExportService::exportPreset(const Preset& preset,
-                                        const std::vector<Track>& tracks,
-                                        const std::string& dir) const {
-    namespace an = audioplugins::common::analysis;
-    namespace fs = std::filesystem;
+namespace {
 
+audioplugins::common::analysis::PresetData aggregate(const Preset& preset,
+                                                     const std::vector<Track>& tracks) {
+    namespace an = audioplugins::common::analysis;
     const PresetStats stats = StatsService{}.compute(tracks);
 
     an::PresetData out;
@@ -131,16 +159,45 @@ std::string ExportService::exportPreset(const Preset& preset,
     out.lraLu          = lra.mean();
     out.truePeakDbtp   = tp.mean();
     for (size_t i = 0; i < 7; ++i) out.bandWidthDb[i] = width[i].mean();
+    return out;
+}
 
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) throw std::runtime_error("ExportService: cannot create " + dir + ": " + ec.message());
+} // namespace
 
-    const std::string path = (fs::path(dir) / (sanitiseFileName(preset.name) + ".xml")).string();
+std::string ExportService::exportPresetTo(const Preset& preset,
+                                          const std::vector<Track>& tracks,
+                                          const std::string& filePath) const {
+    namespace fs = std::filesystem;
+    const auto data = aggregate(preset, tracks);
+    const fs::path parent = fs::path(filePath).parent_path();
+    if (!parent.empty()) {
+        std::error_code ec;
+        fs::create_directories(parent, ec);
+        if (ec) throw std::runtime_error("ExportService: cannot create " + parent.string() +
+                                         ": " + ec.message());
+    }
     std::string err;
-    if (!an::PresetIO::save(out, path, &err))
+    if (!audioplugins::common::analysis::PresetIO::save(data, filePath, &err))
         throw std::runtime_error("ExportService: " + err);
-    return path;
+    return filePath;
+}
+
+std::string ExportService::exportPreset(const Preset& preset,
+                                        const std::vector<Track>& tracks,
+                                        const std::string& dir) const {
+    namespace fs = std::filesystem;
+    const std::string stem = sanitiseFileName(preset.name);
+    fs::path path = fs::path(dir) / (stem + ".xml");
+
+    // A file holding a *different* preset (e.g. case-only clash on a
+    // case-insensitive file system) is never overwritten: use a hashed name.
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+        const auto existing = audioplugins::common::analysis::PresetIO::load(path.string());
+        if (existing && existing->name != preset.name)
+            path = fs::path(dir) / (stem + hashSuffix(preset.name) + ".xml");
+    }
+    return exportPresetTo(preset, tracks, path.string());
 }
 
 } // namespace pb

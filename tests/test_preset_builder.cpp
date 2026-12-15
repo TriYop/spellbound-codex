@@ -1,6 +1,7 @@
 #include "preset_builder/services/stats_service.hpp"
 
 #include <doctest.h>
+#include <cctype>
 
 #include <array>
 
@@ -89,6 +90,8 @@ TEST_CASE("StatsService::compute four tracks: even-n median averages two middles
 
 #include "preset_builder/services/export_service.hpp"
 #include "mastertweak/preset.hpp"
+
+#include <unistd.h>
 
 #include <filesystem>
 #include <fstream>
@@ -691,7 +694,9 @@ namespace {
 namespace an = audioplugins::common::analysis;
 
 fs_pb::path freshTmpDir(const std::string& tag) {
-    const auto d = fs_pb::temp_directory_path() / ("mt_export_" + tag);
+    static int counter = 0;
+    const auto d = fs_pb::temp_directory_path() /
+        ("mt_export_" + tag + "_" + std::to_string(::getpid()) + "_" + std::to_string(++counter));
     fs_pb::remove_all(d);
     return d;  // deliberately not created: exportPreset must create it
 }
@@ -774,7 +779,7 @@ TEST_CASE("file_name_is_sanitised") {
     pb::ExportService svc;
     const auto path = fs_pb::path(svc.exportPreset(namedPreset("Rock/Pop: 90's"), {exportTrack(-18.f)}, dir.string()));
     CHECK(path.parent_path() == dir);
-    CHECK(path.filename().string() == "Rock_Pop__90_s.xml");
+    CHECK(path.filename().string().rfind("Rock_Pop__90_s-", 0) == 0);
     for (const char* n : {"", ".", "..", "../.."}) {
         const auto p = fs_pb::path(svc.exportPreset(namedPreset(n), {exportTrack(-18.f)}, dir.string()));
         CHECK(p.parent_path() == dir);
@@ -811,4 +816,78 @@ TEST_CASE("exported_preset_loads_in_loadPresetLibrary") {
     REQUIRE(lib.size() == 1);
     CHECK(lib[0].name == "Libby");
     fs_pb::remove_all(root);
+}
+
+TEST_CASE("clean_name_has_no_suffix_and_same_name_reuses_file") {
+    const auto dir = freshTmpDir("clean");
+    CHECK(pb::ExportService::sanitiseFileName("Rock-Pop_1.2") == "Rock-Pop_1.2");
+    pb::ExportService svc;
+    const auto a = svc.exportPreset(namedPreset("Clean"), {exportTrack(-18.f)}, dir.string());
+    const auto b = svc.exportPreset(namedPreset("Clean"), {exportTrack(-18.f)}, dir.string());
+    CHECK(a == b);
+    CHECK(fs_pb::path(a).filename() == "Clean.xml");
+    fs_pb::remove_all(dir);
+}
+
+TEST_CASE("colliding_sanitised_names_get_distinct_files") {
+    const auto dir = freshTmpDir("coll");
+    pb::ExportService svc;
+    const auto p1 = svc.exportPreset(namedPreset("A/B"), {exportTrack(-18.f)}, dir.string());
+    const auto p2 = svc.exportPreset(namedPreset("A_B"), {exportTrack(-18.f)}, dir.string());
+    const auto p3 = svc.exportPreset(namedPreset("\xC3\x89t\xC3\xA9"), {exportTrack(-18.f)}, dir.string());
+    const auto p4 = svc.exportPreset(namedPreset("\xC3\x94t\xC3\xA9"), {exportTrack(-18.f)}, dir.string());
+    CHECK(p1 != p2);
+    CHECK(p3 != p4);
+    CHECK(p1 != p3);
+    for (const auto& p : {p1, p2, p3, p4}) {
+        CHECK(fs_pb::exists(p));
+        for (const char c : fs_pb::path(p).stem().string())
+            CHECK((std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-'));
+    }
+    CHECK(an::PresetIO::load(p1)->name == "A/B");
+    CHECK(an::PresetIO::load(p2)->name == "A_B");
+    fs_pb::remove_all(dir);
+}
+
+TEST_CASE("existing_file_of_a_different_preset_is_not_overwritten") {
+    const auto dir = freshTmpDir("case");
+    pb::ExportService svc;
+    const auto p1 = svc.exportPreset(namedPreset("Rock"), {exportTrack(-18.f)}, dir.string());
+    // Simulate a case-insensitive clash: a file already named like the clean
+    // stem but holding another preset.
+    auto other = an::PresetIO::load(p1);
+    other->name = "ROCK";
+    REQUIRE(an::PresetIO::save(*other, p1));
+    const auto p2 = svc.exportPreset(namedPreset("Rock"), {exportTrack(-18.f)}, dir.string());
+    CHECK(p2 != p1);
+    CHECK(an::PresetIO::load(p1)->name == "ROCK");
+    CHECK(an::PresetIO::load(p2)->name == "Rock");
+    fs_pb::remove_all(dir);
+}
+
+TEST_CASE("sanitise_handles_long_reserved_and_dot_names") {
+    CHECK(pb::ExportService::sanitiseFileName(std::string(300, 'a')).size() <= 100 + 9);
+    for (const char* n : {"CON", "nul", "com1", "LPT9", "aux.txt", ".hidden", "..."}) {
+        const auto s = pb::ExportService::sanitiseFileName(n);
+        CHECK_MESSAGE(s.front() == '_', n);
+        CHECK_MESSAGE(s != n, n);
+    }
+    CHECK(pb::ExportService::sanitiseFileName("COM10") == "COM10");
+}
+
+TEST_CASE("exportPresetTo_writes_v2_fields_at_explicit_path") {
+    const auto dir = freshTmpDir("to");
+    auto t = exportTrack(-18.f);
+    t.analysis.integratedLufs = -12.f;
+    t.analysis.truePeakDbtp = -1.f;
+    pb::ExportService svc;
+    const auto target = (dir / "sub" / "custom name.xml").string();
+    CHECK(svc.exportPresetTo(namedPreset("X"), {t}, target) == target);
+    const auto loaded = an::PresetIO::load(target);
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->integratedLufs.has_value());
+    CHECK(*loaded->integratedLufs == doctest::Approx(-12.f));
+    REQUIRE(loaded->truePeakDbtp.has_value());
+    CHECK(*loaded->truePeakDbtp == doctest::Approx(-1.f));
+    fs_pb::remove_all(dir);
 }

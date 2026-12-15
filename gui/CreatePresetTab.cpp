@@ -300,12 +300,6 @@ void CreatePresetTab::updateExportButtons() {
 }
 
 void CreatePresetTab::doExport(const std::string& outputPath) {
-    pb::PresetStats stats;
-    {
-        pb::StatsService svc;
-        stats = svc.compute(selectedTracks());
-    }
-
     pb::Preset preset;
     preset.id.uuid     = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     preset.name        = nameEdit_->text().trimmed().toStdString();
@@ -315,7 +309,7 @@ void CreatePresetTab::doExport(const std::string& outputPath) {
 
     try {
         pb::ExportService exp;
-        exp.exportXml(preset, stats, outputPath);
+        exp.exportPresetTo(preset, selectedTracks(), outputPath);
         ctx_.presets.save(preset);
         exportStatusLbl_->setText(
             QString("Exported \xe2\x86\x92 %1").arg(QString::fromStdString(outputPath)));
