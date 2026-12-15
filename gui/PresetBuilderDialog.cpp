@@ -30,7 +30,21 @@ PresetBuilderDialog::PresetBuilderDialog(const std::string& executableDir,
     buildUi();
 }
 
-PresetBuilderDialog::~PresetBuilderDialog() = default;
+PresetBuilderDialog::~PresetBuilderDialog() {
+    // Workers use ctx_ (shared SQLite connection): they must be gone before it.
+    stopWorkers();
+}
+
+void PresetBuilderDialog::stopWorkers() {
+    if (ingestTab_)  ingestTab_->waitForWorker();
+    if (libraryTab_) libraryTab_->waitForWorker();
+}
+
+void PresetBuilderDialog::done(int result) {
+    // Esc / reject() / accept() bypass closeEvent().
+    stopWorkers();
+    QDialog::done(result);
+}
 
 void PresetBuilderDialog::buildUi() {
     auto* vbox = new QVBoxLayout(this);
@@ -91,22 +105,19 @@ void PresetBuilderDialog::onPresetExported() {
     emit presetExported();
 }
 
-void PresetBuilderDialog::onIngesting(bool active) {
-    tabs_->setTabEnabled(1, !active);  // Browse / Tag
-    tabs_->setTabEnabled(2, !active);  // Create Preset
-    tabs_->setTabEnabled(3, !active);  // Manage Presets
+void PresetBuilderDialog::setWorkerBusy(QWidget* owner, bool active) {
+    // Every tab shares one SQLite connection: while a worker runs, only its
+    // own tab (progress / cancel) stays enabled.
+    for (int i = 0; i < tabs_->count(); ++i)
+        tabs_->setTabEnabled(i, !active || tabs_->widget(i) == owner);
 }
 
-void PresetBuilderDialog::onLibraryBusy(bool active) {
-    // The re-analysis worker owns the database: park every other tab.
-    for (int i = 0; i < 4; ++i) tabs_->setTabEnabled(i, !active);
-}
+void PresetBuilderDialog::onLibraryBusy(bool active) { setWorkerBusy(libraryTab_, active); }
+
+void PresetBuilderDialog::onIngesting(bool active) { setWorkerBusy(ingestTab_, active); }
 
 void PresetBuilderDialog::closeEvent(QCloseEvent* e) {
-    // Wait for any running ingest to complete before closing,
-    // to avoid use-after-free on ctx_ and the repositories.
-    if (ingestTab_) ingestTab_->waitForWorker();
-    if (libraryTab_) libraryTab_->waitForWorker();
+    stopWorkers();
     QDialog::closeEvent(e);
 }
 

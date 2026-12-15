@@ -1,5 +1,7 @@
 #include "preset_builder/services/supersede_service.hpp"
 
+#include <map>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -46,11 +48,23 @@ std::vector<Track> SupersedeService::findCandidates(const Track& newLossless,
 }
 
 std::vector<SupersedePair> SupersedeService::findAllPairs(const TrackRepository& tracks) const {
-    std::vector<SupersedePair> pairs;
+    // One pair per lossy track, so a lossy file with several lossless twins can
+    // never yield conflicting replacements. The twin with the smallest hash
+    // wins (deterministic).
+    std::map<std::string, SupersedePair> byOld;
     for (const auto& t : tracks.search({})) {
         if (t.codec != Codec::Lossless) continue;
-        for (auto& old : findCandidates(t, tracks)) pairs.push_back({std::move(old), t});
+        for (auto& old : findCandidates(t, tracks)) {
+            const std::string key = old.id.hash;  // copy: `old` is moved below
+            auto it = byOld.find(key);
+            if (it == byOld.end())
+                byOld.emplace(key, SupersedePair{std::move(old), t});
+            else if (t.id.hash < it->second.newLossless.id.hash)
+                it->second.newLossless = t;
+        }
     }
+    std::vector<SupersedePair> pairs;
+    for (auto& [h, p] : byOld) pairs.push_back(std::move(p));
     return pairs;
 }
 

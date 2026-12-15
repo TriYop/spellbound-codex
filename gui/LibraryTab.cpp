@@ -2,6 +2,7 @@
 #include "PresetBuilderCtx.h"
 
 #include "preset_builder/services/legacy_import_service.hpp"
+#include "preset_builder/services/reanalysis_summary.hpp"
 #include "preset_builder/services/supersede_service.hpp"
 
 #include <QApplication>
@@ -10,6 +11,7 @@
 #include <QFile>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QProgressBar>
@@ -64,10 +66,9 @@ LibraryTab::LibraryTab(PresetBuilderCtx& ctx, QWidget* parent)
     supersedeBtn_ = new QPushButton(QString::fromUtf8("Remplacer des versions avec perte…"), this);
     vbox->addWidget(supersedeBtn_);
 
-    status_ = new QLabel(this);
-    status_->setWordWrap(true);
-    vbox->addWidget(status_);
-    vbox->addStretch();
+    status_ = new QPlainTextEdit(this);
+    status_->setReadOnly(true);
+    vbox->addWidget(status_, 1);
 
     worker_ = new ReanalysisWorker(ctx_, this);
     connect(worker_, &ReanalysisWorker::progress, this, &LibraryTab::onProgress, Qt::QueuedConnection);
@@ -96,7 +97,7 @@ void LibraryTab::onImportLegacy() {
         QMessageBox::warning(this, "Import", QString::fromStdString(r.error));
         return;
     }
-    status_->setText(QString::fromUtf8("Import : %1 pistes, %2 presets, %3 liens ; %4 doublons ignorés, "
+    status_->setPlainText(QString::fromUtf8("Import : %1 pistes, %2 presets, %3 liens ; %4 doublons ignorés, "
                                        "%5 sans empreinte ignorées. Lancez la ré-analyse.")
                          .arg(r.tracks).arg(r.presets).arg(r.links)
                          .arg(r.skippedDuplicates).arg(r.skippedNoHash));
@@ -110,7 +111,7 @@ void LibraryTab::onReanalyse() {
     supersedeBtn_->setEnabled(false);
     cancelBtn_->setEnabled(true);
     progress_->setRange(0, 0);  // busy until the first progress
-    status_->setText(QString::fromUtf8("Ré-analyse en cours…"));
+    status_->setPlainText(QString::fromUtf8("Ré-analyse en cours…"));
     emit busy(true);
     worker_->start();
 }
@@ -127,9 +128,7 @@ void LibraryTab::onReport(pb::ReanalysisReport r) {
     supersedeBtn_->setEnabled(true);
     importBtn_->setEnabled(QFile::exists(QString::fromStdString(pb::LegacyImportService::defaultLegacyPath())));
     if (progress_->maximum() == 0) progress_->setRange(0, 1);
-    status_->setText(QString::fromUtf8("%1 : %2 traitées, %3 fichiers manquants, %4 modifiés, %5 en échec.")
-                         .arg(r.cancelled ? "Annulé" : QString::fromUtf8("Terminé"))
-                         .arg(r.done).arg(r.missingFile).arg(r.hashMismatch).arg(r.failed));
+    status_->setPlainText(QString::fromStdString(pb::summarize(r)));
     emit busy(false);
     emit libraryChanged();
 }
@@ -177,7 +176,7 @@ void LibraryTab::onSupersede() {
             errors << QString::fromStdString(p.oldLossy.path + ": " + e.what());
         }
     }
-    status_->setText(QString::fromUtf8("%1 remplacement(s) appliqué(s).").arg(applied)
+    status_->setPlainText(QString::fromUtf8("%1 remplacement(s) appliqué(s).").arg(applied)
                      + (errors.isEmpty() ? QString() : QString::fromUtf8(" Erreurs : ") + errors.join("; ")));
     if (applied > 0) emit libraryChanged();
 }

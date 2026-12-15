@@ -11,7 +11,7 @@ struct PresetBuilderCtx;
 }
 
 QT_BEGIN_NAMESPACE
-class QLabel;
+class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 QT_END_NAMESPACE
@@ -69,7 +69,7 @@ private:
     QPushButton*  cancelBtn_    = nullptr;
     QPushButton*  supersedeBtn_ = nullptr;
     QProgressBar* progress_     = nullptr;
-    QLabel*       status_       = nullptr;
+    QPlainTextEdit* status_     = nullptr;
 };
 
 } // namespace gui

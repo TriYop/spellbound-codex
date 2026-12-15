@@ -5,6 +5,7 @@
 #include "preset_builder/adapters/sqlite_track_repository.hpp"
 #include "preset_builder/services/legacy_import_service.hpp"
 #include "preset_builder/services/reanalysis_service.hpp"
+#include "preset_builder/services/reanalysis_summary.hpp"
 #include "preset_builder/services/supersede_service.hpp"
 
 #include <algorithm>
@@ -15,22 +16,6 @@
 #include <vector>
 
 namespace mtcli {
-
-namespace {
-
-constexpr size_t kMaxListed = 20;
-
-const char* plural(int n, const char* one, const char* many) { return n > 1 ? many : one; }
-
-void printList(std::ostream& out, const char* title, const std::vector<std::string>& items) {
-    if (items.empty()) return;
-    out << title << " (" << items.size() << ") :\n";
-    const size_t shown = std::min(items.size(), kMaxListed);
-    for (size_t i = 0; i < shown; ++i) out << "  " << items[i] << '\n';
-    if (items.size() > shown) out << "  … " << (items.size() - shown) << " autres\n";
-}
-
-} // namespace
 
 int importLegacy(const std::string& dbPath, const std::string& legacyPath,
                  std::ostream& out, std::ostream& err) {
@@ -68,13 +53,8 @@ int reanalyse(const std::string& dbPath, unsigned jobs, std::ostream& out, std::
         pb::SqliteTrackRepository tracks(db);
         const std::atomic<bool> noCancel{false};
         const auto r = pb::ReanalysisService{}.run(tracks, nullptr, noCancel, jobs);
-        out << "Ré-analyse : " << r.done << ' ' << plural(r.done, "piste", "pistes")
-            << " traitée(s), " << r.missingFile << " fichier(s) manquant(s), "
-            << r.hashMismatch << " modifié(s), " << r.failed << " en échec.\n";
-        printList(out, "Fichiers manquants", r.missingPaths);
-        printList(out, "Fichiers modifiés", r.mismatchPaths);
-        printList(out, "Échecs", r.failedMessages);
-        const int pending = r.missingFile + r.hashMismatch + r.failed;
+        out << pb::summarize(r);
+        const int pending = pb::pendingCount(r);
         return pending > 0 ? kExitPending : kExitOk;
     } catch (const std::exception& e) {
         err << "erreur : " << e.what() << '\n';

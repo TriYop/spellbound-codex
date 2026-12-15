@@ -24,7 +24,8 @@ public:
     std::vector<Track> findCandidates(const Track& newLossless,
                                       const TrackRepository& tracks) const;
 
-    // Every (lossy twin, lossless) pair across the whole library, read-only.
+    // One pair per lossy track across the library (read-only); with several
+    // lossless twins the smallest hash wins, so pairs never conflict.
     std::vector<SupersedePair> findAllPairs(const TrackRepository& tracks) const;
 
     // Moves every preset membership of `oldLossy` to `newLossless` (no

@@ -25,6 +25,8 @@ public:
                                  QWidget* parent = nullptr);
     ~PresetBuilderDialog() override;
 
+    void done(int result) override;  // stops workers before the dialog is hidden
+
 signals:
     // Emitted when a preset is exported to the Spellbound user presets dir so
     // PresetSelector can refresh.
@@ -39,6 +41,8 @@ private slots:
 
 private:
     void buildUi();
+    void setWorkerBusy(QWidget* owner, bool active);
+    void stopWorkers();
     void onPresetExported();
 
     std::string              execDir_;

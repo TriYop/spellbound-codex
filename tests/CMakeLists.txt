@@ -28,6 +28,7 @@ target_link_libraries(mastertweak_tests
         mastertweak_core
         preset_builder_core
         library_commands
+        cli_app
         doctest
 )
 
