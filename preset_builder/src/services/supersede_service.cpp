@@ -45,6 +45,15 @@ std::vector<Track> SupersedeService::findCandidates(const Track& newLossless,
     return out;
 }
 
+std::vector<SupersedePair> SupersedeService::findAllPairs(const TrackRepository& tracks) const {
+    std::vector<SupersedePair> pairs;
+    for (const auto& t : tracks.search({})) {
+        if (t.codec != Codec::Lossless) continue;
+        for (auto& old : findCandidates(t, tracks)) pairs.push_back({std::move(old), t});
+    }
+    return pairs;
+}
+
 void SupersedeService::apply(const TrackId& oldLossy, const TrackId& newLossless,
                              TrackRepository& tracks, PresetRepository& presets) const {
     if (oldLossy == newLossless)

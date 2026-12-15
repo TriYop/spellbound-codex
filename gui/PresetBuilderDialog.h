@@ -15,6 +15,7 @@ class IngestTab;
 class BrowseTab;
 class CreatePresetTab;
 class ManagePresetsTab;
+class LibraryTab;
 class TransportWidget;
 
 class PresetBuilderDialog : public QDialog {
@@ -34,6 +35,7 @@ protected:
 
 private slots:
     void onIngesting(bool active);
+    void onLibraryBusy(bool active);
 
 private:
     void buildUi();
@@ -47,6 +49,7 @@ private:
     BrowseTab*        browseTab_  = nullptr;
     CreatePresetTab*  createTab_  = nullptr;
     ManagePresetsTab* manageTab_  = nullptr;
+    LibraryTab*       libraryTab_ = nullptr;
     TransportWidget*  transport_  = nullptr;
 };
 

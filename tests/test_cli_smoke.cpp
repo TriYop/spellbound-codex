@@ -6,6 +6,7 @@
 #include "preset_builder/adapters/sqlite_track_repository.hpp"
 #include "preset_builder/services/reanalysis_service.hpp"
 #include "preset_builder/services/sha256_file.hpp"
+#include "preset_builder/services/supersede_service.hpp"
 
 #include <doctest.h>
 
@@ -127,4 +128,17 @@ TEST_CASE("reanalysis_jobs_one_runs_on_a_single_thread") {
     pb::ReanalysisService{}.run(repo, [&](int, int) { ids.insert(std::this_thread::get_id()); },
                                 noCancel, 1);
     CHECK(ids.size() == 1);
+}
+
+TEST_CASE("supersede_find_all_pairs_pairs_lossy_twin_with_lossless") {
+    pb::Database db(":memory:");
+    pb::SqliteTrackRepository repo(db);
+    pb::Track lossy; lossy.id.hash = "l"; lossy.path = "/m/a.mp3"; lossy.codec = pb::Codec::Lossy;
+    lossy.metadata.title = "S"; lossy.metadata.artist = "A"; lossy.durationSec = 50;
+    pb::Track loss = lossy; loss.id.hash = "f"; loss.path = "/m/a.flac"; loss.codec = pb::Codec::Lossless;
+    repo.save(lossy); repo.save(loss);
+    const auto pairs = pb::SupersedeService{}.findAllPairs(repo);
+    REQUIRE(pairs.size() == 1);
+    CHECK(pairs[0].oldLossy.id.hash == "l");
+    CHECK(pairs[0].newLossless.id.hash == "f");
 }

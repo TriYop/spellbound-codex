@@ -4,6 +4,7 @@
 #include "PresetBuilderCtx.h"
 #include "utils.h"
 
+#include "preset_builder/adapters/in_memory_track_index.hpp"
 #include "preset_builder/services/export_service.hpp"
 #include "preset_builder/services/stats_service.hpp"
 
@@ -17,6 +18,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -89,6 +91,13 @@ CreatePresetTab::CreatePresetTab(PresetBuilderCtx& ctx, QWidget* parent)
         btnRow->addWidget(selAll);
         btnRow->addWidget(deselAll);
         btnRow->addStretch();
+        similarCount_ = new QSpinBox(left);
+        similarCount_->setRange(1, 500);
+        similarCount_->setValue(20);
+        auto* similar = new QPushButton(QString::fromUtf8("Sélectionner les pistes proches"), left);
+        btnRow->addWidget(similarCount_);
+        btnRow->addWidget(similar);
+        connect(similar, &QPushButton::clicked, this, &CreatePresetTab::onSelectSimilar);
         lv->addLayout(btnRow);
 
         // Track table (checkbox + title + artist + genre)
@@ -243,6 +252,22 @@ void CreatePresetTab::populateTrackTable(const std::vector<pb::Track>& tracks) {
     }
 
     trackTable_->blockSignals(false);
+}
+
+void CreatePresetTab::onSelectSimilar() {
+    if (selectedHashes_.empty()) {
+        QMessageBox::information(this, QString::fromUtf8("Pistes proches"),
+            QString::fromUtf8("Cochez d'abord quelques pistes de référence."));
+        return;
+    }
+    std::vector<pb::TrackId> seeds;
+    for (const auto& h : selectedHashes_) seeds.push_back({h});
+    const pb::InMemoryTrackIndex index(ctx_.tracks.search({}));
+    for (const auto& n : index.nearestToSelection(seeds, static_cast<size_t>(similarCount_->value())))
+        selectedHashes_.insert(n.id.hash);
+    populateTrackTable(displayedTracks_);
+    statsDebounce_->start();
+    updateExportButtons();
 }
 
 void CreatePresetTab::onSelectionChanged() {

@@ -87,14 +87,10 @@ int supersedeList(const std::string& dbPath, std::ostream& out, std::ostream& er
         pb::Database db(dbPath);
         pb::SqliteTrackRepository tracks(db);
         const pb::SupersedeService svc;
-        int pairs = 0;
-        for (const auto& t : tracks.search({})) {
-            if (t.codec != pb::Codec::Lossless) continue;
-            for (const auto& old : svc.findCandidates(t, tracks)) {
-                out << old.path << " \xE2\x86\x92 " << t.path << '\n';
-                ++pairs;
-            }
-        }
+        const auto found = svc.findAllPairs(tracks);
+        const size_t pairs = found.size();
+        for (const auto& p : found)
+            out << p.oldLossy.path << " \xE2\x86\x92 " << p.newLossless.path << '\n';
         if (pairs == 0) out << "Aucun remplacement possible.\n";
         return kExitOk;
     } catch (const std::exception& e) {

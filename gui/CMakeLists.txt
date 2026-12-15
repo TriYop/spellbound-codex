@@ -34,6 +34,8 @@ qt_add_executable(MasterTweak
     CreatePresetTab.cpp
     ManagePresetsTab.h
     ManagePresetsTab.cpp
+    LibraryTab.h
+    LibraryTab.cpp
     AutoDiscoverDialog.h
     AutoDiscoverDialog.cpp
     MidiController.h

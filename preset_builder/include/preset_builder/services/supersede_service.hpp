@@ -8,6 +8,11 @@
 
 namespace pb {
 
+struct SupersedePair {
+    Track oldLossy;
+    Track newLossless;
+};
+
 // Lets a newly added lossless file replace a lossy twin already in the library.
 // Detection is advisory only (ingest never replaces anything itself); the
 // replacement happens solely when the caller confirms via apply().
@@ -18,6 +23,9 @@ public:
     // 3 s. Empty unless newLossless.codec == Codec::Lossless.
     std::vector<Track> findCandidates(const Track& newLossless,
                                       const TrackRepository& tracks) const;
+
+    // Every (lossy twin, lossless) pair across the whole library, read-only.
+    std::vector<SupersedePair> findAllPairs(const TrackRepository& tracks) const;
 
     // Moves every preset membership of `oldLossy` to `newLossless` (no
     // duplicates), then deletes `oldLossy`. Both must already be stored.
