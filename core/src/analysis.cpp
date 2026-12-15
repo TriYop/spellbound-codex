@@ -2,6 +2,9 @@
 #include "mastertweak/io.hpp"
 #include "audioplugins/common/dsp/LinkwitzRileyCrossover.h"
 #include "mastertweak/dsp/lufs_analyser.hpp"
+#include "audioplugins/common/analysis/Plr.h"
+#include "audioplugins/common/analysis/StereoWidth.h"
+#include "audioplugins/common/analysis/TruePeak.h"
 
 #include <algorithm>
 #include <array>
@@ -83,6 +86,7 @@ AnalysisSnapshot analyseFile(const AudioFile& audio) {
     std::array<float, kNumBands> smoothCrestL{}, smoothCrestR{};
     std::array<float, kNumBands> smoothCorrBand{};
     std::array<float, kNumBands> peakRmsLinL{}, peakRmsLinR{};
+    std::array<audioplugins::common::analysis::StereoWidthAccumulator, kNumBands> widthAcc;
     smoothCorrBand.fill(1.f);
     smoothCrestL.fill(1.f);
     smoothCrestR.fill(1.f);
@@ -168,6 +172,7 @@ AnalysisSnapshot analyseFile(const AudioFile& audio) {
 
             intBandSumL2[bandIdx] += static_cast<double>(rmsL) * rmsL;
             intBandSumR2[bandIdx] += static_cast<double>(rmsR) * rmsR;
+            widthAcc[bandIdx].addBlock(bL, bR, n);
             bandRmsSamples[bandIdx].push_back((toDb(rmsL) + toDb(rmsR)) * 0.5f);
         };
 
@@ -201,6 +206,7 @@ AnalysisSnapshot analyseFile(const AudioFile& audio) {
         snap.bands[i].peakRmsDb   = peakRms;
         snap.bands[i].correlation = smoothCorrBand[i];
         snap.bands[i].crestDb     = avgCrest;
+        snap.bands[i].widthDb     = widthAcc[i].widthDb();
 
         // Percentile descriptors — sort collected block-RMS samples and read indices
         {
@@ -237,6 +243,16 @@ AnalysisSnapshot analyseFile(const AudioFile& audio) {
         la.prepare(sr, audio.numChannels);
         const auto metrics = la.measureWithLra(audio.samples, audio.numFrames);
         snap.lraLu = metrics.lra;
+
+        namespace ca = audioplugins::common::analysis;
+        ca::TruePeak tp;
+        tp.prepare(isMono ? 1 : 2);
+        tp.process(chL, isMono ? nullptr : chR, numFrames);
+        const float tpDb = tp.peakDbtp();
+        if (tpDb > ca::kPlrTruePeakFloorDbtp) snap.truePeakDbtp = tpDb;
+        if (metrics.integratedLufs > ca::kPlrLoudnessFloorLufs) snap.integratedLufs = metrics.integratedLufs;
+        if (snap.truePeakDbtp && snap.integratedLufs)
+            snap.plrDb = ca::plrDb(*snap.truePeakDbtp, *snap.integratedLufs);
     }
 
     return snap;

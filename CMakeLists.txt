@@ -82,7 +82,7 @@ include(FetchContent)
 # the COMMON_REPO_TOKEN secret (see .github/workflows/cmake-multi-platform.yml).
 FetchContent_Declare(AudioPluginsCommon
     GIT_REPOSITORY https://github.com/TriYop/spellbound-common.git
-    GIT_TAG        v0.5.0
+    GIT_TAG        v0.20.0
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(AudioPluginsCommon)

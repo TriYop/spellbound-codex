@@ -13,13 +13,18 @@ ca::AnalysisSnapshot toCommonSnapshot(const AnalysisSnapshot& snap) {
     for (int i = 0; i < AnalysisSnapshot::kNumBands; ++i) {
         const auto& b = snap.bands[static_cast<size_t>(i)];
         out.bands[static_cast<size_t>(i)] = ca::BandStats{
-            b.avgRmsDb, b.peakRmsDb, b.p10RmsDb, b.p50RmsDb, b.p95RmsDb, b.correlation, b.crestDb
+            b.avgRmsDb, b.peakRmsDb, b.p10RmsDb, b.p50RmsDb, b.p95RmsDb, b.correlation, b.crestDb,
+            b.widthDb
         };
     }
     out.overallAvgDb  = snap.overallAvgDb;
     out.overallPeakDb = snap.overallPeakDb;
     out.overallCorr   = snap.overallCorr;
     out.lraLu         = snap.lraLu;
+    out.integratedLufs = snap.integratedLufs;
+    out.shortTermLufs  = snap.shortTermLufs;
+    out.plrDb          = snap.plrDb;
+    out.truePeakDbtp   = snap.truePeakDbtp;
     return out;
 }
 

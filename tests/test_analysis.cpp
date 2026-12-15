@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 // Build a stereo sine AudioFile with the given frequency, amplitude, and duration
@@ -169,4 +170,85 @@ TEST_CASE("L and R crossover filter state is isolated: asymmetric per-channel co
 
     // Sub band (0-80 Hz) should stay essentially silent for both the 1 kHz and 100 Hz tones.
     CHECK(snap.bands[0].avgRmsDb < -40.f);
+}
+
+// ── Enriched analysis: loudness, true peak, PLR, per-band width ─────────────
+
+TEST_CASE("analyse_sine_reports_integrated_lufs") {
+    // -23 dBFS peak stereo sine, 10 s
+    const float amp = std::pow(10.f, -23.f / 20.f);
+    const auto snap = mt::analyseFile(makeStereoSine(1000.f, amp, 48000, 10.f));
+    REQUIRE(snap.integratedLufs.has_value());
+    // K-weighted -23 dBFS-peak sine, both channels: ~ -23 - 3.01 + 3.01 (two channels) ~ -23
+    CHECK(std::abs(*snap.integratedLufs - (-23.0f)) < 0.3f);
+}
+
+TEST_CASE("analyse_true_peak_of_fs4_sine") {
+    // fs/4 sine with 45 degree phase: sample peaks are 0.707*A, true peak is A.
+    const float amp = 0.5f;
+    mt::AudioFile f;
+    f.sampleRate = 48000; f.numChannels = 2; f.numFrames = 48000 * 2; f.bitDepth = 24;
+    f.samples.resize(2, std::vector<float>(static_cast<size_t>(f.numFrames)));
+    for (int i = 0; i < f.numFrames; ++i) {
+        const float s = amp * std::sin(std::numbers::pi_v<float> * 0.5f * static_cast<float>(i)
+                                       + std::numbers::pi_v<float> * 0.25f);
+        f.samples[0][static_cast<size_t>(i)] = s;
+        f.samples[1][static_cast<size_t>(i)] = s;
+    }
+    const auto snap = mt::analyseFile(f);
+    REQUIRE(snap.truePeakDbtp.has_value());
+    CHECK(*snap.truePeakDbtp == doctest::Approx(20.f * std::log10(amp)).epsilon(0.03));
+    REQUIRE(snap.plrDb.has_value());
+    CHECK(*snap.plrDb == doctest::Approx(*snap.truePeakDbtp - *snap.integratedLufs));
+}
+
+TEST_CASE("analyse_dual_mono_width_is_minus60_in_every_populated_band") {
+    // broadband-ish: sum of sines, one per band
+    mt::AudioFile f;
+    f.sampleRate = 48000; f.numChannels = 2; f.numFrames = 48000 * 3; f.bitDepth = 24;
+    f.samples.resize(2, std::vector<float>(static_cast<size_t>(f.numFrames), 0.f));
+    for (float hz : {50.f, 160.f, 375.f, 1000.f, 3500.f, 10000.f, 18000.f})
+        for (int i = 0; i < f.numFrames; ++i) {
+            const float s = 0.05f * std::sin(2.f * std::numbers::pi_v<float> * hz
+                                             * static_cast<float>(i) / 48000.f);
+            f.samples[0][static_cast<size_t>(i)] += s;
+            f.samples[1][static_cast<size_t>(i)] += s;
+        }
+    const auto snap = mt::analyseFile(f);
+    for (size_t b = 0; b < 7; ++b) {
+        REQUIRE(snap.bands[b].widthDb.has_value());
+        CHECK(*snap.bands[b].widthDb == doctest::Approx(-60.f));
+    }
+}
+
+TEST_CASE("analyse_silence_has_no_optional_fields") {
+    mt::AudioFile f;
+    f.sampleRate = 48000; f.numChannels = 2; f.numFrames = 48000 * 2; f.bitDepth = 24;
+    f.samples.resize(2, std::vector<float>(static_cast<size_t>(f.numFrames), 0.f));
+    const auto snap = mt::analyseFile(f);
+    CHECK_FALSE(snap.integratedLufs.has_value());
+    CHECK_FALSE(snap.truePeakDbtp.has_value());
+    CHECK_FALSE(snap.plrDb.has_value());
+    CHECK_FALSE(snap.shortTermLufs.has_value());
+    for (const auto& b : snap.bands) CHECK_FALSE(b.widthDb.has_value());
+}
+
+TEST_CASE("analyse_wide_noise_has_width_above_dual_mono") {
+    mt::AudioFile f;
+    f.sampleRate = 48000; f.numChannels = 2; f.numFrames = 48000 * 3; f.bitDepth = 24;
+    f.samples.resize(2, std::vector<float>(static_cast<size_t>(f.numFrames)));
+    uint32_t sL = 12345u, sR = 987654321u;
+    auto next = [](uint32_t& s) {
+        s = s * 1664525u + 1013904223u;
+        return (static_cast<float>(s >> 8) / 8388608.f - 1.f) * 0.2f;
+    };
+    for (int i = 0; i < f.numFrames; ++i) {
+        f.samples[0][static_cast<size_t>(i)] = next(sL);
+        f.samples[1][static_cast<size_t>(i)] = next(sR);
+    }
+    const auto snap = mt::analyseFile(f);
+    for (size_t b = 1; b <= 5; ++b) {
+        REQUIRE(snap.bands[b].widthDb.has_value());
+        CHECK(*snap.bands[b].widthDb > -10.f);
+    }
 }
