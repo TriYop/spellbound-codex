@@ -84,34 +84,48 @@ std::vector<Track> SqlitePresetRepository::tracksFor(const PresetId& id) const {
 
 void SqlitePresetRepository::save(const Preset& preset) {
     sqlite3* db = db_.handle();
-    sqlite3_stmt* st = nullptr;
-
-    sqlite3_prepare_v2(db,
-        "INSERT OR REPLACE INTO presets(id, name, description, created_at) VALUES(?,?,?,?);",
-        -1, &st, nullptr);
-    sqlite3_bind_text(st, 1, preset.id.uuid.c_str(),    -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, preset.name.c_str(),        -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 3, preset.description.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 4, preset.createdAt.c_str(),   -1, SQLITE_TRANSIENT);
-    sqlite3_step(st);
-    sqlite3_finalize(st);
-
-    // Replace track associations
-    sqlite3_prepare_v2(db,
-        "DELETE FROM preset_tracks WHERE preset_id = ?;",
-        -1, &st, nullptr);
-    sqlite3_bind_text(st, 1, preset.id.uuid.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_step(st);
-    sqlite3_finalize(st);
-
-    for (const auto& tid : preset.trackIds) {
-        sqlite3_prepare_v2(db,
-            "INSERT OR IGNORE INTO preset_tracks(preset_id, track_id) VALUES(?,?);",
-            -1, &st, nullptr);
-        sqlite3_bind_text(st, 1, preset.id.uuid.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 2, tid.hash.c_str(),        -1, SQLITE_TRANSIENT);
-        sqlite3_step(st);
+    auto fail = [&](const char* what) {
+        throw std::runtime_error(std::string("preset save: ") + what + ": " + sqlite3_errmsg(db));
+    };
+    // Runs one statement to completion; throws on any prepare/step failure.
+    auto run = [&](const char* sql, const char* what, auto bind) {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) != SQLITE_OK) fail(what);
+        bind(st);
+        const int rc = sqlite3_step(st);
         sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) fail(what);
+    };
+    if (sqlite3_exec(db, "SAVEPOINT pb_preset_save;", nullptr, nullptr, nullptr) != SQLITE_OK)
+        fail("savepoint");
+    try {
+        run("INSERT INTO presets(id, name, description, created_at) VALUES(?,?,?,?)"
+            " ON CONFLICT(id) DO UPDATE SET name = excluded.name,"
+            " description = excluded.description, created_at = excluded.created_at;",
+            "presets", [&](sqlite3_stmt* st) {
+                sqlite3_bind_text(st, 1, preset.id.uuid.c_str(),    -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 2, preset.name.c_str(),        -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 3, preset.description.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 4, preset.createdAt.c_str(),   -1, SQLITE_TRANSIENT);
+            });
+        // Replace track associations.
+        run("DELETE FROM preset_tracks WHERE preset_id = ?;", "clear links",
+            [&](sqlite3_stmt* st) {
+                sqlite3_bind_text(st, 1, preset.id.uuid.c_str(), -1, SQLITE_TRANSIENT);
+            });
+        for (const auto& tid : preset.trackIds) {
+            run("INSERT OR IGNORE INTO preset_tracks(preset_id, track_id) VALUES(?,?);", "link",
+                [&](sqlite3_stmt* st) {
+                    sqlite3_bind_text(st, 1, preset.id.uuid.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(st, 2, tid.hash.c_str(),        -1, SQLITE_TRANSIENT);
+                });
+        }
+        if (sqlite3_exec(db, "RELEASE pb_preset_save;", nullptr, nullptr, nullptr) != SQLITE_OK)
+            fail("release");
+    } catch (...) {
+        sqlite3_exec(db, "ROLLBACK TO pb_preset_save; RELEASE pb_preset_save;",
+                     nullptr, nullptr, nullptr);
+        throw;
     }
 }
 

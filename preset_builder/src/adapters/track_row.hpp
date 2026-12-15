@@ -3,24 +3,18 @@
 // the SQLite track and preset repositories.
 
 #include "preset_builder/domain/track.hpp"
+#include "../float_text.hpp"
 
 #include <charconv>
 #include <sqlite3.h>
-#include <sstream>
 #include <string>
 
 namespace pb::detail {
 
+// Locale-independent (see float_text.hpp); reads both the shortest
+// round-trip form and older 6-significant-digit / ", "-separated JSON.
 inline std::array<float, 7> jsonToFloatArray(const std::string& s) {
-    std::array<float, 7> a{};
-    if (s.size() < 2) return a;
-    std::string inner = s.substr(1, s.size() - 2);
-    std::istringstream iss(inner);
-    std::string tok;
-    int i = 0;
-    while (std::getline(iss, tok, ',') && i < 7)
-        a[static_cast<size_t>(i++)] = std::stof(tok);
-    return a;
+    return parseFloatArray(s);
 }
 
 inline std::array<std::optional<float>, 7> textToOptArray(const std::string& s) {

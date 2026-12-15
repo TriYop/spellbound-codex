@@ -1,12 +1,13 @@
 #include "preset_builder/services/legacy_import_service.hpp"
 
+#include "../float_text.hpp"
+
 #include <sqlite3.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <map>
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 
 namespace pb {
@@ -36,16 +37,9 @@ std::optional<std::string> optText(sqlite3_stmt* st, int i) {
     return s;
 }
 
-// Legacy arrays are JSON text such as "[-20.1,-21,...]".
-std::array<float, 7> parseArray(const std::string& s) {
-    std::array<float, 7> a{};
-    if (s.size() < 2) return a;
-    std::istringstream iss(s.substr(1, s.size() - 2));
-    std::string tok;
-    for (size_t i = 0; i < a.size() && std::getline(iss, tok, ','); ++i)
-        a[i] = static_cast<float>(std::strtod(tok.c_str(), nullptr));
-    return a;
-}
+// Legacy arrays are JSON text such as "[-23.43, -18.4, ...]"; parsed without
+// the locale (see float_text.hpp).
+std::array<float, 7> parseArray(const std::string& s) { return detail::parseFloatArray(s); }
 
 MetadataSource parseSource(const std::string& s) {
     if (s == "acoustid") return MetadataSource::acoustid;

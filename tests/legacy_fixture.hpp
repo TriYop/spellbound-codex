@@ -4,6 +4,7 @@
 #include <sqlite3.h>
 #include <unistd.h>
 
+#include <clocale>
 #include <filesystem>
 #include <string>
 
@@ -20,6 +21,23 @@ struct TempDir {
         fs::create_directories(path);
     }
     ~TempDir() { std::error_code ec; fs::remove_all(path, ec); }
+};
+
+// Switches LC_NUMERIC to a comma-decimal locale for the scope when one is
+// installed (as the Qt GUI does through setlocale(LC_ALL, "")); `active`
+// tells whether the switch happened.
+struct CommaLocale {
+    std::string previous;
+    bool active = false;
+    CommaLocale() {
+        if (const char* cur = std::setlocale(LC_NUMERIC, nullptr)) previous = cur;
+        for (const char* name : {"fr_FR.UTF-8", "fr_FR.utf8", "de_DE.UTF-8", "de_DE.utf8"}) {
+            if (std::setlocale(LC_NUMERIC, name)) { active = true; break; }
+        }
+    }
+    ~CommaLocale() { std::setlocale(LC_NUMERIC, previous.empty() ? "C" : previous.c_str()); }
+    CommaLocale(const CommaLocale&) = delete;
+    CommaLocale& operator=(const CommaLocale&) = delete;
 };
 
 inline void rawExec(const fs::path& file, const std::string& sql) {

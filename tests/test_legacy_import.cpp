@@ -173,3 +173,22 @@ TEST_CASE("legacy import: preset name collision aborts and rolls back") {
     REQUIRE(t.presets.listAll().size() == 1);
     CHECK(t.presets.listAll()[0].id.uuid == "native-1");
 }
+
+TEST_CASE("legacy import: decimals parse exactly under a comma-decimal locale") {
+    TempDir d; const auto src = d.path / "legacy.db"; makeLegacy(src);
+    rawExec(src, "UPDATE track_analysis SET band_rms_db = '[-23.43, 0.65, -18.4, -23.62, -25.27, "
+                 "-32.43, -43.57]', band_correlation = '[0.5, 0.25, 0.125, 1, 0.9, 0.8, 0.7]',"
+                 " overall_rms_db = -18.25 WHERE track_id = 1;");
+    legacyfx::CommaLocale loc;
+    if (!loc.active) MESSAGE("no comma-decimal locale installed: locale part skipped");
+    Target t;
+    const auto r = t.svc.import(src.string(), t.tracks, t.presets);
+    REQUIRE(r.error.empty());
+    const auto a = t.tracks.find({"hashA"});
+    REQUIRE(a.has_value());
+    CHECK(a->analysis.bandRmsDb[0] == -23.43f);
+    CHECK(a->analysis.bandRmsDb[1] == 0.65f);
+    CHECK(a->analysis.bandRmsDb[6] == -43.57f);
+    CHECK(a->analysis.bandCorr[2] == 0.125f);
+    CHECK(a->analysis.overallRmsDb == -18.25f);
+}

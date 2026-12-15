@@ -20,6 +20,7 @@ add_executable(mastertweak_tests
     test_reanalysis_service.cpp
     test_supersede_service.cpp
     test_track_index.cpp
+    test_track_repository.cpp
     test_cli_smoke.cpp
 )
 
