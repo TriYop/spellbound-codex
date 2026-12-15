@@ -31,6 +31,50 @@ static std::array<float, 7> jsonToFloatArray(const std::string& s) {
     return a;
 }
 
+// 7 values separated by ';', an empty slot meaning "absent".
+static std::string optArrayToText(const std::array<std::optional<float>, 7>& a) {
+    std::ostringstream oss;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (i > 0) oss << ";";
+        if (a[i]) oss << *a[i];
+    }
+    return oss.str();
+}
+
+static std::array<std::optional<float>, 7> textToOptArray(const std::string& s) {
+    std::array<std::optional<float>, 7> a{};
+    std::istringstream iss(s);
+    std::string tok;
+    size_t i = 0;
+    while (i < a.size() && std::getline(iss, tok, ';')) {
+        if (!tok.empty()) a[i] = std::stof(tok);
+        ++i;
+    }
+    return a;
+}
+
+static const char* codecStr(Codec c) {
+    if (c == Codec::Lossy)    return "lossy";
+    if (c == Codec::Lossless) return "lossless";
+    return "unknown";
+}
+
+static Codec codecFrom(const std::string& s) {
+    if (s == "lossy")    return Codec::Lossy;
+    if (s == "lossless") return Codec::Lossless;
+    return Codec::Unknown;
+}
+
+static void bindOptFloat(sqlite3_stmt* st, int idx, const std::optional<float>& v) {
+    if (v) sqlite3_bind_double(st, idx, static_cast<double>(*v));
+    else   sqlite3_bind_null(st, idx);
+}
+
+static std::optional<float> optFloatCol(sqlite3_stmt* st, int idx) {
+    if (sqlite3_column_type(st, idx) == SQLITE_NULL) return std::nullopt;
+    return static_cast<float>(sqlite3_column_double(st, idx));
+}
+
 static std::string optStr(const std::optional<std::string>& o) {
     return o ? *o : "";
 }
@@ -53,7 +97,9 @@ static const char* kSelectJoin =
     "SELECT t.id, t.path, t.file_size, t.added_at,"
     "       m.title, m.artist, m.album, m.genre, m.year, m.source,"
     "       a.band_rms_db, a.band_corr, a.band_transient_db,"
-    "       a.overall_rms_db, a.overall_corr, a.lra"
+    "       a.overall_rms_db, a.overall_corr, a.lra,"
+    "       t.codec, t.duration_s, t.needs_reanalysis,"
+    "       a.integrated_lufs, a.plr_db, a.true_peak_db, a.band_width_db"
     "  FROM tracks t"
     "  LEFT JOIN track_metadata m ON m.track_id = t.id"
     "  LEFT JOIN track_analysis a ON a.track_id = t.id";
@@ -89,6 +135,13 @@ static Track stmtToTrack(sqlite3_stmt* st) {
     t.analysis.overallRmsDb    = static_cast<float>(sqlite3_column_double(st, 13));
     t.analysis.overallCorr     = static_cast<float>(sqlite3_column_double(st, 14));
     t.analysis.lra             = static_cast<float>(sqlite3_column_double(st, 15));
+    t.codec           = codecFrom(col(16));
+    t.durationSec     = sqlite3_column_double(st, 17);
+    t.needsReanalysis = sqlite3_column_int(st, 18) != 0;
+    t.analysis.integratedLufs = optFloatCol(st, 19);
+    t.analysis.plrDb          = optFloatCol(st, 20);
+    t.analysis.truePeakDbtp   = optFloatCol(st, 21);
+    t.analysis.bandWidthDb    = textToOptArray(col(22));
     return t;
 }
 
@@ -101,12 +154,17 @@ void SqliteTrackRepository::save(const Track& t) {
     sqlite3_stmt* st = nullptr;
 
     sqlite3_prepare_v2(db,
-        "INSERT OR REPLACE INTO tracks(id, path, file_size, added_at) VALUES(?,?,?,?);",
+        "INSERT OR REPLACE INTO tracks"
+        "(id, path, file_size, added_at, codec, duration_s, needs_reanalysis)"
+        " VALUES(?,?,?,?,?,?,?);",
         -1, &st, nullptr);
     sqlite3_bind_text(st, 1, t.id.hash.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, t.path.c_str(),     -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 3, t.fileSize);
     sqlite3_bind_text(st, 4, t.addedAt.c_str(),  -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, codecStr(t.codec),  -1, SQLITE_STATIC);
+    sqlite3_bind_double(st, 6, t.durationSec);
+    sqlite3_bind_int(st, 7, t.needsReanalysis ? 1 : 0);
     sqlite3_step(st);
     sqlite3_finalize(st);
 
@@ -132,8 +190,9 @@ void SqliteTrackRepository::save(const Track& t) {
     const auto transJson = floatArrayToJson(t.analysis.bandTransientDb);
     sqlite3_prepare_v2(db,
         "INSERT OR REPLACE INTO track_analysis"
-        "(track_id,band_rms_db,band_corr,band_transient_db,overall_rms_db,overall_corr,lra)"
-        " VALUES(?,?,?,?,?,?,?);",
+        "(track_id,band_rms_db,band_corr,band_transient_db,overall_rms_db,overall_corr,lra,"
+        " integrated_lufs,plr_db,true_peak_db,band_width_db)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?);",
         -1, &st, nullptr);
     sqlite3_bind_text(st, 1, t.id.hash.c_str(),  -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, rmsJson.c_str(),     -1, SQLITE_TRANSIENT);
@@ -142,6 +201,11 @@ void SqliteTrackRepository::save(const Track& t) {
     sqlite3_bind_double(st, 5, static_cast<double>(t.analysis.overallRmsDb));
     sqlite3_bind_double(st, 6, static_cast<double>(t.analysis.overallCorr));
     sqlite3_bind_double(st, 7, static_cast<double>(t.analysis.lra));
+    bindOptFloat(st, 8,  t.analysis.integratedLufs);
+    bindOptFloat(st, 9,  t.analysis.plrDb);
+    bindOptFloat(st, 10, t.analysis.truePeakDbtp);
+    const auto widthText = optArrayToText(t.analysis.bandWidthDb);
+    sqlite3_bind_text(st, 11, widthText.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_step(st);
     sqlite3_finalize(st);
 }

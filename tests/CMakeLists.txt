@@ -15,6 +15,7 @@ add_executable(mastertweak_tests
     test_similarity_service.cpp
     test_resonance_detector.cpp
     test_lra.cpp
+    test_schema_migrations.cpp
 )
 
 target_link_libraries(mastertweak_tests

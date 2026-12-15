@@ -1,10 +1,15 @@
 #include "preset_builder/adapters/database.hpp"
 
+#include "preset_builder/adapters/schema_migrations.hpp"
+
+#include <audioplugins/common/analysis/SpellboundPaths.h>
 #include <sqlite3.h>
 #include <stdexcept>
 #include <string>
 
 namespace pb {
+
+using audioplugins::common::analysis::SpellboundDirs;
 
 static void exec(sqlite3* db, const char* sql) {
     char* err = nullptr;
@@ -22,7 +27,32 @@ Database::Database(const std::string& path) {
         db_ = nullptr;
         throw std::runtime_error("Database: cannot open '" + path + "': " + msg);
     }
-    createSchema();
+    try {
+        exec(db_, "PRAGMA foreign_keys = ON;");
+        refuseLegacyPythonSchema();
+        migrate(*this);
+    } catch (...) {
+        sqlite3_close(db_);
+        db_ = nullptr;
+        throw;
+    }
+}
+
+void Database::refuseLegacyPythonSchema() const {
+    // The old Python tool's `tracks` table has a file_path column.
+    sqlite3_stmt* st = nullptr;
+    bool legacy = false;
+    if (sqlite3_prepare_v2(db_, "PRAGMA table_info(tracks);", -1, &st, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const auto* n = sqlite3_column_text(st, 1);
+            if (n && std::string(reinterpret_cast<const char*>(n)) == "file_path") legacy = true;
+        }
+    }
+    sqlite3_finalize(st);
+    if (legacy)
+        throw std::runtime_error(
+            "Database: ancienne base (schema Python): utiliser l'import "
+            "(legacy Python preset-builder database, use the import command)");
 }
 
 Database::~Database() {
@@ -31,61 +61,25 @@ Database::~Database() {
 
 sqlite3* Database::handle() const { return db_; }
 
-void Database::createSchema() {
-    exec(db_, "PRAGMA foreign_keys = ON;");
-    exec(db_, R"(
-        CREATE TABLE IF NOT EXISTS tracks (
-            id        TEXT PRIMARY KEY,
-            path      TEXT,
-            file_size INTEGER DEFAULT 0,
-            added_at  TEXT
-        );
-    )");
-    // Migration: add file_size to databases created before this column existed.
-    // sqlite3_exec returns SQLITE_ERROR with "duplicate column name" if it exists; ignore that.
-    sqlite3_exec(db_,
-        "ALTER TABLE tracks ADD COLUMN file_size INTEGER DEFAULT 0;",
-        nullptr, nullptr, nullptr);
-    exec(db_, R"(
-        CREATE TABLE IF NOT EXISTS track_metadata (
-            track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
-            title    TEXT,
-            artist   TEXT,
-            album    TEXT,
-            genre    TEXT,
-            year     INTEGER,
-            source   TEXT
-        );
-    )");
-    exec(db_, R"(
-        CREATE TABLE IF NOT EXISTS track_analysis (
-            track_id           TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
-            band_rms_db        TEXT,
-            band_corr          TEXT,
-            band_transient_db  TEXT,
-            overall_rms_db     REAL,
-            overall_corr       REAL
-        );
-    )");
-    // Migration: add lra column to databases created before this column existed.
-    sqlite3_exec(db_,
-        "ALTER TABLE track_analysis ADD COLUMN lra REAL DEFAULT 0;",
-        nullptr, nullptr, nullptr);
-    exec(db_, R"(
-        CREATE TABLE IF NOT EXISTS presets (
-            id          TEXT PRIMARY KEY,
-            name        TEXT,
-            description TEXT,
-            created_at  TEXT
-        );
-    )");
-    exec(db_, R"(
-        CREATE TABLE IF NOT EXISTS preset_tracks (
-            preset_id TEXT REFERENCES presets(id) ON DELETE CASCADE,
-            track_id  TEXT REFERENCES tracks(id)  ON DELETE CASCADE,
-            PRIMARY KEY (preset_id, track_id)
-        );
-    )");
+int Database::schemaVersion() const {
+    sqlite3_stmt* st = nullptr;
+    int v = 0;
+    if (sqlite3_prepare_v2(db_, "PRAGMA user_version;", -1, &st, nullptr) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW)
+        v = sqlite3_column_int(st, 0);
+    sqlite3_finalize(st);
+    return v;
+}
+
+std::filesystem::path Database::defaultPath(const SpellboundDirs& dirs) {
+    if (dirs.userRoot.empty())
+        throw std::runtime_error("Database: cannot resolve the user data directory");
+    std::filesystem::create_directories(dirs.userRoot);
+    return dirs.userRoot / "preset_builder.db";
+}
+
+std::filesystem::path Database::defaultPath() {
+    return defaultPath(audioplugins::common::analysis::currentDirs());
 }
 
 } // namespace pb
