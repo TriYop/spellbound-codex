@@ -2,6 +2,8 @@
 
 #include "mastertweak/analysis.hpp"  // for kNumBands
 
+#include "audioplugins/common/analysis/SpellboundPaths.h"
+
 #include <array>
 #include <optional>
 #include <string>
@@ -31,14 +33,19 @@ std::optional<PresetData> loadPreset(const std::string& xmlPath,
 std::vector<PresetData> loadPresetsFromDir(const std::string& dirPath);
 
 // Resolve a preset by name or path:
-//   1. If name contains '/' or ends in '.xml' → treat as literal path
-//   2. Search executableDir/presets/ (bundled)
-//   3. Search ~/.config/MixAdvice/Presets/   (user / preset-builder output)
+//   1. If name contains '/' or ends in '.xml' -> treat as literal path
+//   2. Look the name up in the Spellbound preset library
+//      (loadPresetLibrary: legacy dir < system dir < user dir; user wins)
+//   3. Fall back to "<name>.xml" in those directories (file-stem match)
 // Returns nullopt if not found.
-std::optional<PresetData> resolvePreset(const std::string& nameOrPath,
-                                         const std::string& executableDir = "");
+std::optional<PresetData> resolvePreset(
+    const std::string& nameOrPath,
+    const audioplugins::common::analysis::SpellboundDirs& dirs =
+        audioplugins::common::analysis::currentDirs());
 
-// Enumerate all available preset names (from bundled + user dirs, deduplicated).
-std::vector<PresetData> enumeratePresets(const std::string& executableDir = "");
+// Enumerate all available presets of the library, deduplicated, sorted by name.
+std::vector<PresetData> enumeratePresets(
+    const audioplugins::common::analysis::SpellboundDirs& dirs =
+        audioplugins::common::analysis::currentDirs());
 
 } // namespace mt

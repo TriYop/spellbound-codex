@@ -4,9 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <filesystem>
-#include <unordered_set>
 
 namespace mt {
 
@@ -42,55 +40,35 @@ std::vector<PresetData> loadPresetsFromDir(const std::string& dirPath) {
     return out;
 }
 
-static std::string userPresetsDir() {
-    const char* home = std::getenv("HOME");
-    if (!home) return {};
-    return std::string(home) + "/.config/MixAdvice/Presets";
-}
-
 std::optional<PresetData> resolvePreset(const std::string& nameOrPath,
-                                         const std::string& executableDir) {
-    // 1. Treat as literal path if it looks like one
+                                         const audioplugins::common::analysis::SpellboundDirs& dirs) {
+    // 1. Literal path
     if (nameOrPath.find('/') != std::string::npos || nameOrPath.ends_with(".xml")) {
         return loadPreset(nameOrPath);
     }
 
-    // 2. Search bundled presets/
-    auto tryDir = [&](const std::string& dir) -> std::optional<PresetData> {
-        if (dir.empty()) return std::nullopt;
-        for (const auto& p : loadPresetsFromDir(dir)) {
-            if (p.name == nameOrPath) return p;
-            // Also match file stem (e.g. "pop-billie-eilish")
-        }
-        // Try stem-based match
-        const fs::path xmlPath = fs::path(dir) / (nameOrPath + ".xml");
-        if (fs::exists(xmlPath)) return loadPreset(xmlPath.string());
-        return std::nullopt;
-    };
-
-    if (!executableDir.empty()) {
-        const std::string bundled = executableDir + "/presets";
-        if (auto p = tryDir(bundled)) return p;
+    // 2. Library lookup by preset name (user dir overrides system, see Common).
+    for (const auto& p : audioplugins::common::analysis::loadPresetLibrary(dirs)) {
+        if (p.name == nameOrPath) return toMtPresetData(p);
     }
 
-    // 3. User presets (~/.config/MixAdvice/Presets)
-    return tryDir(userPresetsDir());
+    // 3. File-stem match, highest priority directory first.
+    for (const auto& dir : {dirs.userPresets(), dirs.systemPresets(), dirs.legacyPresets}) {
+        if (dir.empty()) continue;
+        const fs::path xmlPath = dir / (nameOrPath + ".xml");
+        std::error_code ec;
+        if (fs::exists(xmlPath, ec)) {
+            if (auto p = loadPreset(xmlPath.string())) return p;
+        }
+    }
+    return std::nullopt;
 }
 
-std::vector<PresetData> enumeratePresets(const std::string& executableDir) {
+std::vector<PresetData> enumeratePresets(
+    const audioplugins::common::analysis::SpellboundDirs& dirs) {
     std::vector<PresetData> result;
-    std::unordered_set<std::string> seen;
-
-    auto addDir = [&](const std::string& dir) {
-        for (auto& p : loadPresetsFromDir(dir)) {
-            if (seen.insert(p.name).second)
-                result.push_back(std::move(p));
-        }
-    };
-
-    if (!executableDir.empty())
-        addDir(executableDir + "/presets");
-    addDir(userPresetsDir());
+    for (const auto& p : audioplugins::common::analysis::loadPresetLibrary(dirs))
+        result.push_back(toMtPresetData(p));
 
     std::sort(result.begin(), result.end(), [](const PresetData& a, const PresetData& b) {
         auto toLower = [](const std::string& s) {

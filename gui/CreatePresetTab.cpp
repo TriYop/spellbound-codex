@@ -1,4 +1,5 @@
 #include "CreatePresetTab.h"
+#include "audioplugins/common/analysis/SpellboundPaths.h"
 #include "AutoDiscoverDialog.h"
 #include "PresetBuilderCtx.h"
 #include "utils.h"
@@ -324,11 +325,25 @@ void CreatePresetTab::doExport(const std::string& outputPath) {
 }
 
 void CreatePresetTab::onExportDefault() {
-    const QString dir = QDir::homePath() + "/.config/MixAdvice/Presets";
-    QDir().mkpath(dir);
-    const std::string stem = gui::sanitizePresetName(nameEdit_->text().toStdString());
-    const std::string path = (dir + "/" + QString::fromStdString(stem) + ".xml").toStdString();
-    doExport(path);
+    pb::Preset preset;
+    preset.id.uuid     = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+    preset.name        = nameEdit_->text().trimmed().toStdString();
+    preset.description = descEdit_->text().trimmed().toStdString();
+    for (const auto& h : selectedHashes_)
+        preset.trackIds.push_back(pb::TrackId{h});
+
+    try {
+        pb::ExportService exp;
+        const std::string path = exp.exportPreset(
+            preset, selectedTracks(),
+            audioplugins::common::analysis::currentDirs().userPresets().string());
+        ctx_.presets.save(preset);
+        exportStatusLbl_->setText(
+            QString("Exported \xe2\x86\x92 %1").arg(QString::fromStdString(path)));
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, "Export failed", e.what());
+        return;
+    }
     emit presetExported();
 }
 

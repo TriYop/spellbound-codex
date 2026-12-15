@@ -27,8 +27,8 @@ PresetSelector::PresetSelector(QWidget* parent) : QWidget(parent) {
     connect(manageBtn_, &QPushButton::clicked, this, &PresetSelector::manageRequested);
 }
 
-void PresetSelector::populate(const std::string& executableDir) {
-    presets_ = mt::enumeratePresets(executableDir);
+void PresetSelector::populate(const std::string& /*executableDir*/) {
+    presets_ = mt::enumeratePresets();
     combo_->blockSignals(true);
     combo_->clear();
     if (presets_.empty()) {

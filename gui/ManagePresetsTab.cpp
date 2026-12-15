@@ -1,4 +1,5 @@
 #include "ManagePresetsTab.h"
+#include "audioplugins/common/analysis/SpellboundPaths.h"
 #include "PresetBuilderCtx.h"
 #include "utils.h"
 
@@ -226,17 +227,10 @@ void ManagePresetsTab::onRemoveTrack(const std::string& hash) {
     populateTrackTable(currentPreset_, stats, tracks);
 
     // Re-export XML
-    const QString dir = QDir::homePath() + "/.config/MixAdvice/Presets";
-    QDir().mkpath(dir);
-    const std::string stem     = gui::sanitizePresetName(currentPreset_.name);
-    const std::string outPath  = (dir + "/" + QString::fromStdString(stem) + ".xml").toStdString();
-
     try {
-        pb::StatsService svc2;
-        const auto tracks2 = ctx_.presets.tracksFor(currentPreset_.id);
-        const auto stats2  = svc2.compute(tracks2);
         pb::ExportService exp;
-        exp.exportXml(currentPreset_, stats2, outPath);
+        exp.exportPreset(currentPreset_, tracks,
+                         audioplugins::common::analysis::currentDirs().userPresets().string());
     } catch (const std::exception& e) {
         QMessageBox::warning(this, "Export failed", e.what());
     }

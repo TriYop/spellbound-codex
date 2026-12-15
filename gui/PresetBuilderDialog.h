@@ -25,7 +25,7 @@ public:
     ~PresetBuilderDialog() override;
 
 signals:
-    // Emitted when a preset is exported to ~/.config/MixAdvice/Presets/ so
+    // Emitted when a preset is exported to the Spellbound user presets dir so
     // PresetSelector can refresh.
     void presetExported();
 

@@ -226,11 +226,10 @@ int main(int argc, char** argv) {
     CLI11_PARSE(app, argc, argv);
 
     // ── Resolve preset ────────────────────────────────────────────────────────
-    const std::string execDir = fs::path{argv[0]}.parent_path().string();
-    auto preset = mt::resolvePreset(presetArg, execDir);
+    auto preset = mt::resolvePreset(presetArg);
     if (!preset) {
         std::fprintf(stderr, "error: preset '%s' not found\n", presetArg.c_str());
-        std::fprintf(stderr, "  searched: <exec>/presets/, ~/.config/MixAdvice/Presets/\n");
+        std::fprintf(stderr, "  searched: the Spellbound preset library (user and system presets dirs)\n");
         return 1;
     }
     if (verbose)
