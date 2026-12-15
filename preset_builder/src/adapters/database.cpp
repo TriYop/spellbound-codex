@@ -4,6 +4,7 @@
 
 #include <audioplugins/common/analysis/SpellboundPaths.h>
 #include <sqlite3.h>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -71,11 +72,80 @@ int Database::schemaVersion() const {
     return v;
 }
 
-std::filesystem::path Database::defaultPath(const SpellboundDirs& dirs) {
+namespace {
+
+// Copies `src` into a fresh `dst` with the online backup API. The source is
+// opened read-only; the copy is written to a temporary file and renamed into
+// place, so an interrupted adoption never leaves a half-written database that
+// would block a later retry.
+void adoptDatabase(const std::filesystem::path& src, const std::filesystem::path& dst) {
+    namespace fs = std::filesystem;
+    const fs::path tmp = dst.string() + ".adopting";
+    std::error_code ec;
+    fs::remove(tmp, ec);
+
+    sqlite3* from = nullptr;
+    sqlite3* to   = nullptr;
+    auto closeAll = [&] {
+        if (to)   sqlite3_close(to);
+        if (from) sqlite3_close(from);
+        to = from = nullptr;
+    };
+    auto fail = [&](const std::string& what) {
+        closeAll();
+        std::error_code e;
+        fs::remove(tmp, e);
+        throw std::runtime_error("Database: cannot adopt '" + src.string() + "': " + what);
+    };
+
+    if (sqlite3_open_v2(src.string().c_str(), &from, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK)
+        fail(from ? sqlite3_errmsg(from) : "cannot open");
+    if (sqlite3_open_v2(tmp.string().c_str(), &to,
+                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) != SQLITE_OK)
+        fail(to ? sqlite3_errmsg(to) : "cannot create copy");
+    sqlite3_backup* b = sqlite3_backup_init(to, "main", from, "main");
+    if (!b) fail(sqlite3_errmsg(to));
+    const int rc = sqlite3_backup_step(b, -1);
+    sqlite3_backup_finish(b);
+    if (rc != SQLITE_DONE) fail(sqlite3_errstr(rc));
+    closeAll();
+
+    fs::rename(tmp, dst, ec);
+    if (ec) { fs::remove(tmp, ec); throw std::runtime_error("Database: cannot adopt: rename failed"); }
+}
+
+} // namespace
+
+std::filesystem::path Database::legacyCppDbPath(const char* xdgConfigHome, const char* home) {
+    if (xdgConfigHome && *xdgConfigHome)
+        return std::filesystem::path(xdgConfigHome) / "MasterTweak" / "preset_builder.db";
+    if (home && *home)
+        return std::filesystem::path(home) / ".config" / "MasterTweak" / "preset_builder.db";
+    return {};
+}
+
+std::filesystem::path Database::defaultPath(const SpellboundDirs& dirs,
+                                            const std::filesystem::path& legacyCppDb) {
     if (dirs.userRoot.empty())
         throw std::runtime_error("Database: cannot resolve the user data directory");
     std::filesystem::create_directories(dirs.userRoot);
-    return dirs.userRoot / "preset_builder.db";
+    const auto path = dirs.userRoot / "preset_builder.db";
+    std::error_code ec;
+    if (!legacyCppDb.empty() && !std::filesystem::exists(path, ec) &&
+        std::filesystem::is_regular_file(legacyCppDb, ec))
+        adoptDatabase(legacyCppDb, path);
+    return path;
+}
+
+std::filesystem::path Database::defaultPath(const SpellboundDirs& dirs) {
+    const char* xdg  = std::getenv("XDG_CONFIG_HOME");
+    const char* home = std::getenv("HOME");
+    auto legacy = legacyCppDbPath(xdg, home);
+    // The C++ GUI on main ignored XDG_CONFIG_HOME: fall back to ~/.config.
+    std::error_code ec;
+    if (!legacy.empty() && !std::filesystem::exists(legacy, ec))
+        legacy = legacyCppDbPath(nullptr, home);
+    return defaultPath(dirs, legacy);
 }
 
 std::filesystem::path Database::defaultPath() {

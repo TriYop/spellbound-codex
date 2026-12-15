@@ -26,9 +26,24 @@ public:
     int schemaVersion() const;  // PRAGMA user_version
 
     // <userRoot>/preset_builder.db ; creates the directory.
-    static std::filesystem::path defaultPath();
+    // One-time adoption: when that file does not exist yet but the database
+    // of the pre-Spellbound C++ GUI (`legacyCppDb`, user_version 0) does, it
+    // is copied there first with the SQLite backup API (source opened
+    // read-only, never modified); opening the copy then migrates it (v0 -> v2,
+    // rows flagged needs_reanalysis). An existing new database is never
+    // overwritten. An empty `legacyCppDb` disables adoption.
+    static std::filesystem::path defaultPath(
+        const audioplugins::common::analysis::SpellboundDirs& dirs,
+        const std::filesystem::path& legacyCppDb);
+    // Adopts from legacyCppDbPath() of the environment (XDG_CONFIG_HOME, then
+    // ~/.config, which is where the C++ GUI on main wrote it).
     static std::filesystem::path defaultPath(
         const audioplugins::common::analysis::SpellboundDirs& dirs);
+    static std::filesystem::path defaultPath();
+
+    // <xdgConfigHome or home/.config>/MasterTweak/preset_builder.db ; empty
+    // when neither is set. Pure: does not touch the filesystem.
+    static std::filesystem::path legacyCppDbPath(const char* xdgConfigHome, const char* home);
 
 private:
     sqlite3* db_ = nullptr;

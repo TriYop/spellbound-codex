@@ -1,5 +1,6 @@
 #include "preset_builder/adapters/database.hpp"
 #include "preset_builder/adapters/schema_migrations.hpp"
+#include "preset_builder/adapters/sqlite_preset_repository.hpp"
 #include "preset_builder/adapters/sqlite_track_repository.hpp"
 #include "preset_builder/domain/track.hpp"
 
@@ -10,6 +11,8 @@
 #include <unistd.h>
 
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <locale>
 #include <stdexcept>
 #include <string>
@@ -218,11 +221,11 @@ TEST_CASE("defaultPath uses userRoot and creates the directory") {
     TempDir dir;
     audioplugins::common::analysis::SpellboundDirs dirs;
     dirs.userRoot = dir.path / "nested" / "Spellbound";
-    const auto p = pb::Database::defaultPath(dirs);
+    const auto p = pb::Database::defaultPath(dirs, dir.path / "no-legacy.db");
     CHECK(p == dirs.userRoot / "preset_builder.db");
     CHECK(fs::is_directory(dirs.userRoot));
     audioplugins::common::analysis::SpellboundDirs none;
-    CHECK_THROWS_AS(pb::Database::defaultPath(none), std::runtime_error);
+    CHECK_THROWS_AS(pb::Database::defaultPath(none, dir.path / "no-legacy.db"), std::runtime_error);
 }
 
 TEST_CASE("optional band width round-trips floats exactly, independent of locale") {
@@ -246,4 +249,112 @@ TEST_CASE("optional band width round-trips floats exactly, independent of locale
     CHECK(*r->analysis.bandWidthDb[2] == 0.1f);
     CHECK(*r->analysis.bandWidthDb[5] == 123456.789f);
     CHECK_FALSE(r->analysis.bandWidthDb[1].has_value());
+}
+
+// ── C3: adoption of the pre-Spellbound C++ database ─────────────────────────
+
+namespace {
+
+std::string slurpFile(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+// An unversioned (user_version 0) database as written by the C++ GUI on main.
+void makeOldCppDb(const fs::path& file) {
+    rawExec(file, R"SQL(
+CREATE TABLE tracks (id TEXT PRIMARY KEY, path TEXT, added_at TEXT, file_size INTEGER DEFAULT 0);
+CREATE TABLE track_metadata (track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  title TEXT, artist TEXT, album TEXT, genre TEXT, year INTEGER, source TEXT);
+CREATE TABLE track_analysis (track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  band_rms_db TEXT, band_corr TEXT, band_transient_db TEXT, overall_rms_db REAL, overall_corr REAL,
+  lra REAL DEFAULT 0);
+CREATE TABLE presets (id TEXT PRIMARY KEY, name TEXT, description TEXT, created_at TEXT);
+CREATE TABLE preset_tracks (preset_id TEXT REFERENCES presets(id) ON DELETE CASCADE,
+  track_id TEXT REFERENCES tracks(id) ON DELETE CASCADE, PRIMARY KEY (preset_id, track_id));
+INSERT INTO tracks VALUES ('h1','/m/a.flac','2025-01-01',10),('h2','/m/b.mp3','2025-01-02',20);
+INSERT INTO track_metadata VALUES ('h1','A','X',NULL,NULL,NULL,'embedded_tags');
+INSERT INTO track_analysis VALUES ('h1','[-8.85168,-13.7797,-20.1695,-17.5441,-20.4461,-20.1642,-36.4443]',
+  '[1,1,1,1,1,1,1]','[1,2,3,4,5,6,7]',-12.5,0.9,4.5);
+INSERT INTO presets VALUES ('p1','Mine','','2025-02-01');
+INSERT INTO preset_tracks VALUES ('p1','h1'),('p1','h2');
+)SQL");
+}
+
+audioplugins::common::analysis::SpellboundDirs dirsAt(const fs::path& root) {
+    audioplugins::common::analysis::SpellboundDirs d;
+    d.userRoot = root;
+    return d;
+}
+
+} // namespace
+
+TEST_CASE("old C++ database is adopted once, source untouched") {
+    TempDir dir;
+    const auto old = dir.path / "config" / "MasterTweak" / "preset_builder.db";
+    fs::create_directories(old.parent_path());
+    makeOldCppDb(old);
+    const auto before = slurpFile(old);
+
+    const auto p = pb::Database::defaultPath(dirsAt(dir.path / "spellbound"), old);
+    REQUIRE(fs::exists(p));
+    CHECK(slurpFile(old) == before);
+    {
+        pb::Database db(p.string());
+        CHECK(db.schemaVersion() == pb::latestSchemaVersion());
+        pb::SqliteTrackRepository tracks(db);
+        pb::SqlitePresetRepository presets(db);
+        REQUIRE(tracks.search({}).size() == 2);
+        CHECK(tracks.find({"h1"})->needsReanalysis);
+        CHECK(tracks.find({"h1"})->analysis.bandRmsDb[0] == doctest::Approx(-8.85168f));
+        REQUIRE(presets.find({"p1"}).has_value());
+        CHECK(presets.find({"p1"})->trackIds.size() == 2);
+        tracks.remove({"h2"});  // later edit in the new DB
+    }
+    CHECK(slurpFile(old) == before);
+
+    // Second resolution: the new DB exists, nothing is re-adopted.
+    const auto p2 = pb::Database::defaultPath(dirsAt(dir.path / "spellbound"), old);
+    CHECK(p2 == p);
+    pb::Database db(p2.string());
+    CHECK(pb::SqliteTrackRepository(db).search({}).size() == 1);
+    CHECK(slurpFile(old) == before);
+}
+
+TEST_CASE("adoption never overwrites an existing new database") {
+    TempDir dir;
+    const auto old = dir.path / "old.db";
+    makeOldCppDb(old);
+    const auto root = dir.path / "spellbound";
+    fs::create_directories(root);
+    {
+        pb::Database fresh((root / "preset_builder.db").string());
+        pb::Track t; t.id.hash = "native"; t.path = "/n.wav";
+        pb::SqliteTrackRepository(fresh).save(t);
+    }
+    const auto p = pb::Database::defaultPath(dirsAt(root), old);
+    pb::Database db(p.string());
+    pb::SqliteTrackRepository tracks(db);
+    CHECK(tracks.search({}).size() == 1);
+    CHECK(tracks.find({"native"}).has_value());
+}
+
+TEST_CASE("absent old database yields a fresh one") {
+    TempDir dir;
+    const auto p = pb::Database::defaultPath(dirsAt(dir.path / "sb"), dir.path / "nope.db");
+    CHECK_FALSE(fs::exists(dir.path / "nope.db"));
+    pb::Database db(p.string());
+    CHECK(pb::SqliteTrackRepository(db).search({}).empty());
+}
+
+TEST_CASE("legacy C++ database path follows XDG_CONFIG_HOME, then HOME") {
+    CHECK(pb::Database::legacyCppDbPath("/x/cfg", "/home/u") ==
+          fs::path("/x/cfg/MasterTweak/preset_builder.db"));
+    CHECK(pb::Database::legacyCppDbPath("", "/home/u") ==
+          fs::path("/home/u/.config/MasterTweak/preset_builder.db"));
+    CHECK(pb::Database::legacyCppDbPath(nullptr, "/home/u") ==
+          fs::path("/home/u/.config/MasterTweak/preset_builder.db"));
+    CHECK(pb::Database::legacyCppDbPath(nullptr, nullptr).empty());
 }
