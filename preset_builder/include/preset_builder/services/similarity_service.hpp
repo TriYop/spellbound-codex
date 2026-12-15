@@ -18,6 +18,8 @@ public:
     // Normalized Euclidean distance across all 23 analysis dimensions.
     // Each dimension is normalized by a typical-range divisor before squaring.
     // Returns 0.0f for identical analyses; max theoretical ≈ 4.8.
+    // Optional dimensions (band width, PLR, LRA>0, integrated LUFS) add one
+    // normalized term each, only when both analyses have them.
     static float distance(const TrackAnalysis& a, const TrackAnalysis& b);
 
     // Threshold-based connected-component clustering (single-linkage via union-find).

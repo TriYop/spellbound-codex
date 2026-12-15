@@ -31,6 +31,37 @@ float SimilarityService::distance(const TrackAnalysis& a, const TrackAnalysis& b
         sum += d * d;
     }
 
+    // Enriched terms: each counts only when BOTH tracks have the data.
+    constexpr float normWidth = 20.f;  // dB
+    constexpr float normPlr   = 10.f;  // dB
+    constexpr float normLra   = 10.f;  // LU
+    constexpr float normLufs  = 10.f;  // LU
+
+    float widthSum = 0.f;
+    int   widthN   = 0;
+    for (size_t i = 0; i < 7; ++i) {
+        if (a.bandWidthDb[i] && b.bandWidthDb[i]) {
+            widthSum += std::fabs(*a.bandWidthDb[i] - *b.bandWidthDb[i]) / normWidth;
+            ++widthN;
+        }
+    }
+    if (widthN > 0) {
+        const float d = widthSum / static_cast<float>(widthN);
+        sum += d * d;
+    }
+    if (a.plrDb && b.plrDb) {
+        const float d = (*a.plrDb - *b.plrDb) / normPlr;
+        sum += d * d;
+    }
+    if (a.lra > 0.f && b.lra > 0.f) {  // lra == 0 means "not measured"
+        const float d = (a.lra - b.lra) / normLra;
+        sum += d * d;
+    }
+    if (a.integratedLufs && b.integratedLufs) {
+        const float d = (*a.integratedLufs - *b.integratedLufs) / normLufs;
+        sum += d * d;
+    }
+
     return std::sqrt(sum);
 }
 

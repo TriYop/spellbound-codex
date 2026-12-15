@@ -19,6 +19,7 @@ add_executable(mastertweak_tests
     test_legacy_import.cpp
     test_reanalysis_service.cpp
     test_supersede_service.cpp
+    test_track_index.cpp
 )
 
 target_link_libraries(mastertweak_tests
