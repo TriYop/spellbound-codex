@@ -1,3 +1,4 @@
+#include "library_commands.hpp"
 #include "mastertweak/pipeline.hpp"
 #include "mastertweak/preset.hpp"
 #include "mastertweak/target_level.hpp"
@@ -9,6 +10,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <iostream>
+#include "preset_builder/adapters/database.hpp"
 #include <filesystem>
 #include <limits>
 #include <optional>
@@ -156,7 +159,7 @@ int main(int argc, char** argv) {
 
     // ── Core options ─────────────────────────────────────────────────────────
     std::string presetArg;
-    app.add_option("--preset,-p", presetArg, "Preset name or XML path")->required();
+    app.add_option("--preset,-p", presetArg, "Preset name or XML path (required unless a subcommand is used)");
 
     std::string outputPath;
     app.add_option("--output,-o", outputPath, "Output file (default: <input>_master.wav)");
@@ -223,7 +226,37 @@ int main(int argc, char** argv) {
     bool verbose = false;
     app.add_flag("-v,--verbose", verbose, "Print processing details");
 
+    // ── Library subcommands ───────────────────────────────────────────────────
+    int libraryExit = -1;
+    auto* lib = app.add_subcommand("library", "Reference-track library maintenance");
+    lib->require_subcommand(1);
+    auto* imp = lib->add_subcommand("import-legacy", "Import the legacy Python preset-builder database");
+    std::string legacyFrom;
+    imp->add_option("--from", legacyFrom, "Legacy database path (default: ~/.config/MixAdvice/preset_builder.db)");
+    imp->callback([&] {
+        libraryExit = mtcli::importLegacy(pb::Database::defaultPath().string(), legacyFrom,
+                                          std::cout, std::cerr);
+    });
+    auto* rea = lib->add_subcommand("reanalyse", "Re-analyse tracks flagged as pending (exit 2 if some remain)");
+    unsigned reJobs = 0;
+    rea->add_option("--jobs,-j", reJobs, "Worker threads (default: all cores)")->check(CLI::PositiveNumber);
+    rea->callback([&] {
+        libraryExit = mtcli::reanalyse(pb::Database::defaultPath().string(), reJobs,
+                                       std::cout, std::cerr);
+    });
+    auto* sup = lib->add_subcommand("supersede", "Lossy tracks replaceable by a lossless twin");
+    bool supList = false;
+    sup->add_flag("--list", supList, "List old → new pairs (read-only; applying is done in the GUI)")->required();
+    sup->callback([&] {
+        libraryExit = mtcli::supersedeList(pb::Database::defaultPath().string(), std::cout, std::cerr);
+    });
+
     CLI11_PARSE(app, argc, argv);
+    if (lib->parsed()) return libraryExit < 0 ? 1 : libraryExit;
+    if (presetArg.empty()) {
+        std::fprintf(stderr, "error: --preset is required\nRun with --help for usage.\n");
+        return 1;
+    }
 
     // ── Resolve preset ────────────────────────────────────────────────────────
     auto preset = mt::resolvePreset(presetArg);

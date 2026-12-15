@@ -16,7 +16,8 @@ namespace pb {
 
 ReanalysisReport ReanalysisService::run(TrackRepository& repo,
                                         std::function<void(int, int)> progress,
-                                        const std::atomic<bool>& cancel) const {
+                                        const std::atomic<bool>& cancel,
+                                        unsigned jobs) const {
     const std::vector<Track> pending = repo.listNeedingReanalysis();
     const int total = static_cast<int>(pending.size());
 
@@ -89,7 +90,7 @@ ReanalysisReport ReanalysisService::run(TrackRepository& repo,
         ~Joiner() { for (auto& t : threads) if (t.joinable()) t.join(); }
     } joiner;
 
-    const size_t hw = std::max(1u, std::thread::hardware_concurrency());
+    const size_t hw = jobs > 0 ? jobs : std::max(1u, std::thread::hardware_concurrency());
     const size_t nThreads = std::min(hw, std::max<size_t>(pending.size(), 1));
     for (size_t t = 1; t < nThreads; ++t) {
         try { joiner.threads.emplace_back(worker); }

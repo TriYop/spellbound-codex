@@ -1,8 +1,13 @@
+add_library(library_commands STATIC library_commands.cpp)
+target_include_directories(library_commands PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(library_commands PUBLIC preset_builder_core)
+
 add_executable(mastertweak main.cpp)
 
 target_link_libraries(mastertweak
     PRIVATE
         mastertweak_core
+        library_commands
         cli11
 )
 

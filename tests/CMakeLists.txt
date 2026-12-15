@@ -20,13 +20,17 @@ add_executable(mastertweak_tests
     test_reanalysis_service.cpp
     test_supersede_service.cpp
     test_track_index.cpp
+    test_cli_smoke.cpp
 )
 
 target_link_libraries(mastertweak_tests
     PRIVATE
         mastertweak_core
         preset_builder_core
+        library_commands
         doctest
 )
 
 add_test(NAME mastertweak_tests COMMAND mastertweak_tests)
+
+target_include_directories(mastertweak_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

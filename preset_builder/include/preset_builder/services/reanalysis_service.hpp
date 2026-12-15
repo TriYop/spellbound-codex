@@ -23,14 +23,15 @@ struct ReanalysisReport {
 // Re-analyses every track flagged needs_reanalysis. Resumable: a track is only
 // written (atomically, one transaction each) once fully computed, so a
 // cancelled or crashed run leaves the remaining tracks pending for the next.
-// Computation runs on hardware_concurrency workers; DB access is serialised.
+// Computation runs on `jobs` workers (0 = hardware_concurrency); DB access is serialised.
 class ReanalysisService {
 public:
     // progress(done, total) counts every processed pending track (success or
     // not) and is called serially; an exception thrown by it is swallowed. Setting `cancel` stops promptly.
     ReanalysisReport run(TrackRepository& repo,
                          std::function<void(int done, int total)> progress,
-                         const std::atomic<bool>& cancel) const;
+                         const std::atomic<bool>& cancel,
+                         unsigned jobs = 0) const;
 };
 
 } // namespace pb
