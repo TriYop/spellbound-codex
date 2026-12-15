@@ -250,6 +250,9 @@ struct StubTrackRepo : pb::TrackRepository {
         return false;
     }
     void save(const pb::Track& t) override { store[t.id.hash] = t; }
+    std::vector<pb::Track> listNeedingReanalysis() const override { return {}; }
+    void updateAnalysis(const pb::TrackId&, const pb::TrackAnalysis&, double,
+                        pb::Codec) override {}
     void remove(const pb::TrackId& id) override { store.erase(id.hash); }
 };
 

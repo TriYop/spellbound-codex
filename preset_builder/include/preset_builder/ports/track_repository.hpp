@@ -25,6 +25,16 @@ public:
                                          int64_t            size) const = 0;
 
     virtual void save(const Track& track) = 0;       // insert or update
+    // Tracks flagged needs_reanalysis (e.g. imported from the legacy database).
+    virtual std::vector<Track> listNeedingReanalysis() const = 0;
+
+    // Overwrites the analysis fields and duration of an existing track in place
+    // (one atomic step), clears needs_reanalysis, and sets the codec unless it
+    // is Codec::Unknown. Never touches preset memberships. Throws if the track
+    // does not exist.
+    virtual void updateAnalysis(const TrackId& id, const TrackAnalysis& analysis,
+                                double durationSec, Codec codec = Codec::Unknown) = 0;
+
     virtual void remove(const TrackId& id) = 0;
 };
 

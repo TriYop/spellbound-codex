@@ -15,6 +15,9 @@ public:
     bool                 existsByBasenameAndSize(const std::string& basename,
                                                  int64_t size) const override;
     void                 save(const Track& track) override;
+    std::vector<Track>   listNeedingReanalysis() const override;
+    void                 updateAnalysis(const TrackId& id, const TrackAnalysis& analysis,
+                                        double durationSec, Codec codec) override;
     void                 remove(const TrackId& id) override;
 
 private:

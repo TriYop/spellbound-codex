@@ -1,11 +1,15 @@
 #include "preset_builder/adapters/sqlite_track_repository.hpp"
 
+#include "track_row.hpp"
+
 #include <charconv>
 #include <sqlite3.h>
 #include <sstream>
 #include <stdexcept>
 
 namespace pb {
+
+using namespace detail;
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -18,18 +22,6 @@ static std::string floatArrayToJson(const std::array<float, 7>& a) {
     }
     oss << "]";
     return oss.str();
-}
-
-static std::array<float, 7> jsonToFloatArray(const std::string& s) {
-    std::array<float, 7> a{};
-    if (s.size() < 2) return a;
-    std::string inner = s.substr(1, s.size() - 2);
-    std::istringstream iss(inner);
-    std::string tok;
-    int i = 0;
-    while (std::getline(iss, tok, ',') && i < 7)
-        a[static_cast<size_t>(i++)] = std::stof(tok);
-    return a;
 }
 
 // 7 values separated by ';', an empty slot meaning "absent".
@@ -47,42 +39,15 @@ static std::string optArrayToText(const std::array<std::optional<float>, 7>& a) 
     return out;
 }
 
-static std::array<std::optional<float>, 7> textToOptArray(const std::string& s) {
-    std::array<std::optional<float>, 7> a{};
-    size_t pos = 0;
-    for (size_t i = 0; i < a.size() && pos <= s.size(); ++i) {
-        size_t end = s.find(';', pos);
-        if (end == std::string::npos) end = s.size();
-        if (end > pos) {
-            float v = 0.f;
-            const auto r = std::from_chars(s.data() + pos, s.data() + end, v);
-            if (r.ec == std::errc()) a[i] = v;
-        }
-        pos = end + 1;
-    }
-    return a;
-}
-
 static const char* codecStr(Codec c) {
     if (c == Codec::Lossy)    return "lossy";
     if (c == Codec::Lossless) return "lossless";
     return "unknown";
 }
 
-static Codec codecFrom(const std::string& s) {
-    if (s == "lossy")    return Codec::Lossy;
-    if (s == "lossless") return Codec::Lossless;
-    return Codec::Unknown;
-}
-
 static void bindOptFloat(sqlite3_stmt* st, int idx, const std::optional<float>& v) {
     if (v) sqlite3_bind_double(st, idx, static_cast<double>(*v));
     else   sqlite3_bind_null(st, idx);
-}
-
-static std::optional<float> optFloatCol(sqlite3_stmt* st, int idx) {
-    if (sqlite3_column_type(st, idx) == SQLITE_NULL) return std::nullopt;
-    return static_cast<float>(sqlite3_column_double(st, idx));
 }
 
 static std::string optStr(const std::optional<std::string>& o) {
@@ -93,66 +58,6 @@ static std::string sourceStr(MetadataSource s) {
     if (s == MetadataSource::acoustid)     return "acoustid";
     if (s == MetadataSource::embedded_tags) return "embedded_tags";
     return "filename";
-}
-
-static MetadataSource sourceFrom(const std::string& s) {
-    if (s == "acoustid")      return MetadataSource::acoustid;
-    if (s == "embedded_tags") return MetadataSource::embedded_tags;
-    return MetadataSource::filename;
-}
-
-// ── row builder ───────────────────────────────────────────────────────────────
-
-static const char* kSelectJoin =
-    "SELECT t.id, t.path, t.file_size, t.added_at,"
-    "       m.title, m.artist, m.album, m.genre, m.year, m.source,"
-    "       a.band_rms_db, a.band_corr, a.band_transient_db,"
-    "       a.overall_rms_db, a.overall_corr, a.lra,"
-    "       t.codec, t.duration_s, t.needs_reanalysis,"
-    "       a.integrated_lufs, a.plr_db, a.true_peak_db, a.band_width_db"
-    "  FROM tracks t"
-    "  LEFT JOIN track_metadata m ON m.track_id = t.id"
-    "  LEFT JOIN track_analysis a ON a.track_id = t.id";
-
-static Track stmtToTrack(sqlite3_stmt* st) {
-    Track t;
-    t.id.hash  = reinterpret_cast<const char*>(sqlite3_column_text(st, 0));
-    t.path     = reinterpret_cast<const char*>(sqlite3_column_text(st, 1));
-    t.fileSize = sqlite3_column_int64(st, 2);
-    t.addedAt  = reinterpret_cast<const char*>(sqlite3_column_text(st, 3));
-
-    auto optCol = [&](int i) -> std::optional<std::string> {
-        const unsigned char* v = sqlite3_column_text(st, i);
-        if (!v || *v == '\0') return std::nullopt;
-        return std::string(reinterpret_cast<const char*>(v));
-    };
-    auto col = [&](int i) -> std::string {
-        const unsigned char* v = sqlite3_column_text(st, i);
-        return v ? reinterpret_cast<const char*>(v) : "";
-    };
-
-    t.metadata.title  = optCol(4);
-    t.metadata.artist = optCol(5);
-    t.metadata.album  = optCol(6);
-    t.metadata.genre  = optCol(7);
-    if (sqlite3_column_type(st, 8) != SQLITE_NULL)
-        t.metadata.year = sqlite3_column_int(st, 8);
-    t.metadata.source = sourceFrom(col(9));
-
-    t.analysis.bandRmsDb       = jsonToFloatArray(col(10));
-    t.analysis.bandCorr        = jsonToFloatArray(col(11));
-    t.analysis.bandTransientDb = jsonToFloatArray(col(12));
-    t.analysis.overallRmsDb    = static_cast<float>(sqlite3_column_double(st, 13));
-    t.analysis.overallCorr     = static_cast<float>(sqlite3_column_double(st, 14));
-    t.analysis.lra             = static_cast<float>(sqlite3_column_double(st, 15));
-    t.codec           = codecFrom(col(16));
-    t.durationSec     = sqlite3_column_double(st, 17);
-    t.needsReanalysis = sqlite3_column_int(st, 18) != 0;
-    t.analysis.integratedLufs = optFloatCol(st, 19);
-    t.analysis.plrDb          = optFloatCol(st, 20);
-    t.analysis.truePeakDbtp   = optFloatCol(st, 21);
-    t.analysis.bandWidthDb    = textToOptArray(col(22));
-    return t;
 }
 
 // ── SqliteTrackRepository ────────────────────────────────────────────────────
@@ -288,6 +193,74 @@ bool SqliteTrackRepository::existsByBasenameAndSize(const std::string& basename,
     const bool found = (sqlite3_step(st) == SQLITE_ROW);
     sqlite3_finalize(st);
     return found;
+}
+
+std::vector<Track> SqliteTrackRepository::listNeedingReanalysis() const {
+    const std::string sql = std::string(kSelectJoin) +
+        " WHERE t.needs_reanalysis = 1 ORDER BY t.added_at, t.id;";
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db_.handle(), sql.c_str(), -1, &st, nullptr);
+    std::vector<Track> results;
+    while (sqlite3_step(st) == SQLITE_ROW) results.push_back(stmtToTrack(st));
+    sqlite3_finalize(st);
+    return results;
+}
+
+void SqliteTrackRepository::updateAnalysis(const TrackId& id, const TrackAnalysis& a,
+                                           double durationSec, Codec codec) {
+    sqlite3* db = db_.handle();
+    auto run = [&](const char* sql) {
+        if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) != SQLITE_OK)
+            throw std::runtime_error(std::string("updateAnalysis: ") + sqlite3_errmsg(db));
+    };
+    // SAVEPOINT nests safely if the caller already holds a transaction.
+    run("SAVEPOINT pb_update_analysis;");
+    try {
+        sqlite3_stmt* st = nullptr;
+        // A real UPDATE: INSERT OR REPLACE would cascade-delete preset_tracks.
+        sqlite3_prepare_v2(db,
+            "UPDATE tracks SET duration_s = ?, needs_reanalysis = 0,"
+            " codec = CASE WHEN ? = 'unknown' THEN codec ELSE ? END WHERE id = ?;",
+            -1, &st, nullptr);
+        sqlite3_bind_double(st, 1, durationSec);
+        sqlite3_bind_text(st, 2, codecStr(codec), -1, SQLITE_STATIC);
+        sqlite3_bind_text(st, 3, codecStr(codec), -1, SQLITE_STATIC);
+        sqlite3_bind_text(st, 4, id.hash.c_str(), -1, SQLITE_TRANSIENT);
+        const int rc1 = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (rc1 != SQLITE_DONE) throw std::runtime_error("updateAnalysis: tracks update failed");
+        if (sqlite3_changes(db) == 0) throw std::runtime_error("updateAnalysis: unknown track");
+
+        const auto rmsJson   = floatArrayToJson(a.bandRmsDb);
+        const auto corrJson  = floatArrayToJson(a.bandCorr);
+        const auto transJson = floatArrayToJson(a.bandTransientDb);
+        const auto widthText = optArrayToText(a.bandWidthDb);
+        sqlite3_prepare_v2(db,
+            "INSERT OR REPLACE INTO track_analysis"
+            "(track_id,band_rms_db,band_corr,band_transient_db,overall_rms_db,overall_corr,lra,"
+            " integrated_lufs,plr_db,true_peak_db,band_width_db)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?);",
+            -1, &st, nullptr);
+        sqlite3_bind_text(st, 1, id.hash.c_str(),  -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, rmsJson.c_str(),   -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, corrJson.c_str(),  -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 4, transJson.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_double(st, 5, static_cast<double>(a.overallRmsDb));
+        sqlite3_bind_double(st, 6, static_cast<double>(a.overallCorr));
+        sqlite3_bind_double(st, 7, static_cast<double>(a.lra));
+        bindOptFloat(st, 8,  a.integratedLufs);
+        bindOptFloat(st, 9,  a.plrDb);
+        bindOptFloat(st, 10, a.truePeakDbtp);
+        sqlite3_bind_text(st, 11, widthText.c_str(), -1, SQLITE_TRANSIENT);
+        const int rc2 = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (rc2 != SQLITE_DONE) throw std::runtime_error("updateAnalysis: analysis upsert failed");
+        run("RELEASE pb_update_analysis;");
+    } catch (...) {
+        sqlite3_exec(db, "ROLLBACK TO pb_update_analysis; RELEASE pb_update_analysis;",
+                     nullptr, nullptr, nullptr);
+        throw;
+    }
 }
 
 void SqliteTrackRepository::remove(const TrackId& id) {
