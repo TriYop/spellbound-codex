@@ -17,6 +17,7 @@ add_library(preset_builder_core STATIC
     src/services/legacy_import_service.cpp
     src/services/sha256_file.cpp
     src/services/reanalysis_service.cpp
+    src/services/track_analyzer.cpp
     src/adapters/database.cpp
     src/adapters/schema_migrations.cpp
     src/adapters/sqlite_track_repository.cpp

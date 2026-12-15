@@ -1,9 +1,8 @@
 #include "preset_builder/services/reanalysis_service.hpp"
 
-#include "mastertweak/analysis.hpp"
-#include "mastertweak/codec_correction.hpp"
 #include "mastertweak/io.hpp"
 #include "preset_builder/services/sha256_file.hpp"
+#include "preset_builder/services/track_analyzer.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -14,27 +13,6 @@
 namespace fs = std::filesystem;
 
 namespace pb {
-
-namespace {
-
-TrackAnalysis toTrackAnalysis(const mt::AnalysisSnapshot& snap) {
-    TrackAnalysis a;
-    for (size_t i = 0; i < 7; ++i) {
-        a.bandRmsDb[i]       = snap.bands[i].avgRmsDb;
-        a.bandCorr[i]        = snap.bands[i].correlation;
-        a.bandTransientDb[i] = snap.bands[i].crestDb;
-        a.bandWidthDb[i]     = snap.bands[i].widthDb;
-    }
-    a.overallRmsDb   = snap.overallAvgDb;
-    a.overallCorr    = snap.overallCorr;
-    a.lra            = snap.lraLu;
-    a.integratedLufs = snap.integratedLufs;
-    a.plrDb          = snap.plrDb;
-    a.truePeakDbtp   = snap.truePeakDbtp;
-    return a;
-}
-
-} // namespace
 
 ReanalysisReport ReanalysisService::run(TrackRepository& repo,
                                         std::function<void(int, int)> progress,
@@ -80,15 +58,8 @@ ReanalysisReport ReanalysisService::run(TrackRepository& repo,
             const auto audio = mt::readAudioFile(track.path, &err);
             if (!audio) { finish(track, &ReanalysisReport::failed, "read failed: " + err); return; }
 
-            const auto snap = mt::analyseFile(*audio);
-            auto analysis   = toTrackAnalysis(snap);
-            if (audio->sourceFormat == mt::SourceFormat::mp3 ||
-                audio->sourceFormat == mt::SourceFormat::ogg) {
-                const auto corr = mt::computeCodecCorrection(*audio);
-                for (size_t j = 0; j < 7; ++j) analysis.bandRmsDb[j] += corr[j];
-            }
-            const double duration = audio->sampleRate > 0
-                ? static_cast<double>(audio->numFrames) / audio->sampleRate : 0.0;
+            const auto analysis = analyseAudio(*audio);
+            const double duration = durationSeconds(*audio);
 
             std::lock_guard lk(mutex);
             // Re-check under the lock: once cancelled, no further write starts.

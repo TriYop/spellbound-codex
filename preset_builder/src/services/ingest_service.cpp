@@ -7,6 +7,7 @@
 #include "preset_builder/adapters/embedded_tag_metadata_provider.hpp"
 
 #include "preset_builder/services/sha256_file.hpp"
+#include "preset_builder/services/track_analyzer.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -32,20 +33,6 @@ static std::string utcNow() {
     std::ostringstream oss;
     oss << std::put_time(&tm_buf, "%Y-%m-%dT%H:%M:%SZ");
     return oss.str();
-}
-
-static TrackAnalysis toTrackAnalysis(const mt::AnalysisSnapshot& snap) {
-    TrackAnalysis a;
-    for (int i = 0; i < 7; ++i) {
-        const auto si = static_cast<size_t>(i);
-        a.bandRmsDb[si]       = snap.bands[si].avgRmsDb;
-        a.bandCorr[si]        = snap.bands[si].correlation;
-        a.bandTransientDb[si] = snap.bands[si].crestDb;
-    }
-    a.overallRmsDb = snap.overallAvgDb;
-    a.overallCorr  = snap.overallCorr;
-    a.lra          = snap.lraLu;
-    return a;
 }
 
 static bool isAudioExtension(const fs::path& p) {
@@ -197,14 +184,7 @@ IngestReport IngestService::ingest(const std::string& path,
             reportProgress("Failed: " + filename);
             return;
         }
-        const auto snap = mt::analyseFile(*audio);
-        auto analysis   = toTrackAnalysis(snap);
-        if (audio->sourceFormat == mt::SourceFormat::mp3 ||
-            audio->sourceFormat == mt::SourceFormat::ogg) {
-            const auto corr = mt::computeCodecCorrection(*audio);
-            for (size_t j = 0; j < 7; ++j)
-                analysis.bandRmsDb[j] += corr[j];
-        }
+        const auto analysis = analyseAudio(*audio);
 
         // 6. Metadata — serialised (AcoustID + embedded tags, per-field merge)
         std::optional<TrackMetadata> acoustidMeta;
@@ -247,6 +227,8 @@ IngestReport IngestService::ingest(const std::string& path,
         track.fileSize = szEc ? 0 : fileSize;
         track.metadata = meta;
         track.analysis = analysis;
+        track.codec       = codecFromPath(filePath);
+        track.durationSec = durationSeconds(*audio);
         track.addedAt  = utcNow();
         { std::lock_guard lk(mutex); repo.save(track); ++report.added; }
         reportProgress("Ingested: " + filename);
@@ -327,17 +309,12 @@ ReanalyseReport IngestService::reanalyse(TrackRepository&     repo,
             return;
         }
 
-        const auto snap    = mt::analyseFile(*audio);
-        auto       analysis = toTrackAnalysis(snap);
-        if (audio->sourceFormat == mt::SourceFormat::mp3 ||
-            audio->sourceFormat == mt::SourceFormat::ogg) {
-            const auto corr = mt::computeCodecCorrection(*audio);
-            for (size_t j = 0; j < 7; ++j)
-                analysis.bandRmsDb[j] += corr[j];
-        }
+        const auto analysis = analyseAudio(*audio);
 
         Track updated    = track;
-        updated.analysis = analysis;
+        updated.analysis    = analysis;
+        updated.codec       = codecFromPath(track.path);
+        updated.durationSec = durationSeconds(*audio);
         { std::lock_guard lk(mutex); repo.save(updated); ++report.updated; }
         reportProgress("Reanalysed: " + filename);
     };
