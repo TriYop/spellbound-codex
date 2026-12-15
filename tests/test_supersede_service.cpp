@@ -6,6 +6,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <stdexcept>
 
 using namespace pb;
 
@@ -127,4 +128,73 @@ TEST_CASE("apply_does_not_duplicate_when_both_already_in_preset") {
 
     CHECK(f.members("p1") == std::vector<std::string>{"new"});
     CHECK(!f.tracks.find(TrackId{"old"}).has_value());
+}
+
+TEST_CASE("apply_same_id_is_refused_and_changes_nothing") {
+    Fixture f;
+    f.add(makeTrack("a", "Song", "Band", Codec::Lossy, 180.0));
+    f.addPreset("p1", {"a"});
+    CHECK_THROWS_AS(f.svc.apply(TrackId{"a"}, TrackId{"a"}, f.tracks, f.presets),
+                    std::invalid_argument);
+    CHECK(f.tracks.find(TrackId{"a"}).has_value());
+    CHECK(f.members("p1") == std::vector<std::string>{"a"});
+}
+
+TEST_CASE("apply_preconditions_throw_and_mutate_nothing") {
+    Fixture f;
+    f.add(makeTrack("old", "Song", "Band", Codec::Lossy, 180.0));
+    f.add(makeTrack("new", "Song", "Band", Codec::Lossless, 180.0));
+    f.add(makeTrack("lossy2", "Song", "Band", Codec::Lossy, 180.0));
+    f.addPreset("p1", {"old"});
+    auto unchanged = [&] {
+        CHECK(f.tracks.find(TrackId{"old"}).has_value());
+        CHECK(f.members("p1") == std::vector<std::string>{"old"});
+    };
+    CHECK_THROWS_AS(f.svc.apply(TrackId{"ghost"}, TrackId{"new"}, f.tracks, f.presets), std::invalid_argument);
+    CHECK_THROWS_AS(f.svc.apply(TrackId{"old"}, TrackId{"ghost"}, f.tracks, f.presets), std::invalid_argument);
+    CHECK_THROWS_AS(f.svc.apply(TrackId{"new"}, TrackId{"old"}, f.tracks, f.presets), std::invalid_argument);
+    CHECK_THROWS_AS(f.svc.apply(TrackId{"old"}, TrackId{"lossy2"}, f.tracks, f.presets), std::invalid_argument);
+    unchanged();
+}
+
+TEST_CASE("candidates_need_known_durations_on_both_sides") {
+    Fixture f;
+    f.add(makeTrack("old0", "Song", "Band", Codec::Lossy, 0.0));
+    f.add(makeTrack("old", "Song2", "Band", Codec::Lossy, 2.0));
+    CHECK(f.svc.findCandidates(f.add(makeTrack("n0", "Song", "Band", Codec::Lossless, 0.0)),
+                               f.tracks).empty());
+    CHECK(f.svc.findCandidates(f.add(makeTrack("n1", "Song", "Band", Codec::Lossless, 1.0)),
+                               f.tracks).empty());  // old0 has unknown duration
+    CHECK(f.svc.findCandidates(f.add(makeTrack("n2", "Song2", "Band", Codec::Lossless, 0.0)),
+                               f.tracks).empty());  // new has unknown duration
+}
+
+TEST_CASE("multiple_candidates_are_returned_in_deterministic_order") {
+    Fixture f;
+    Track b = makeTrack("b", "Song", "Band", Codec::Lossy, 180.0); b.addedAt = "2026-02-01T00:00:00Z";
+    Track a = makeTrack("a", "Song", "Band", Codec::Lossy, 181.0); a.addedAt = "2026-02-01T00:00:00Z";
+    Track c = makeTrack("c", "Song", "Band", Codec::Lossy, 179.0); c.addedAt = "2026-01-01T00:00:00Z";
+    f.add(b); f.add(a); f.add(c);
+    const auto r = f.svc.findCandidates(f.add(makeTrack("new", "Song", "Band", Codec::Lossless, 180.0)),
+                                        f.tracks);
+    REQUIRE(r.size() == 3);
+    CHECK(r[0].id.hash == "c");
+    CHECK(r[1].id.hash == "a");
+    CHECK(r[2].id.hash == "b");
+}
+
+TEST_CASE("replaceTrackInPresets_moves_directly_and_rolls_back_when_target_missing") {
+    Fixture f;
+    f.add(makeTrack("old", "S", "B", Codec::Lossy, 10.0));
+    f.add(makeTrack("new", "S", "B", Codec::Lossless, 10.0));
+    f.addPreset("p1", {"old"});
+    f.addPreset("p2", {"old", "new"});
+    f.presets.replaceTrackInPresets(TrackId{"old"}, TrackId{"new"});
+    CHECK(f.members("p1") == std::vector<std::string>{"new"});
+    CHECK(f.members("p2") == std::vector<std::string>{"new"});
+
+    f.addPreset("p3", {"new"});
+    CHECK_THROWS(f.presets.replaceTrackInPresets(TrackId{"new"}, TrackId{"ghost"}));
+    CHECK(f.members("p3") == std::vector<std::string>{"new"});
+    CHECK(f.members("p1") == std::vector<std::string>{"new"});
 }

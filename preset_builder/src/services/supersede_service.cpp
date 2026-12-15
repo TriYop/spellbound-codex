@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <stdexcept>
 #include <string>
 
 namespace pb {
@@ -25,6 +26,7 @@ bool equalsIgnoreCase(const std::string& a, const std::string& b) {
 std::vector<Track> SupersedeService::findCandidates(const Track& newLossless,
                                                     const TrackRepository& tracks) const {
     if (newLossless.codec != Codec::Lossless) return {};
+    if (newLossless.durationSec <= 0.0) return {};  // unknown duration: cannot compare
     if (!nonEmpty(newLossless.metadata.title) || !nonEmpty(newLossless.metadata.artist))
         return {};
 
@@ -36,6 +38,7 @@ std::vector<Track> SupersedeService::findCandidates(const Track& newLossless,
         if (!nonEmpty(c.metadata.title) || !nonEmpty(c.metadata.artist)) continue;
         if (!equalsIgnoreCase(*c.metadata.title, *newLossless.metadata.title) ||
             !equalsIgnoreCase(*c.metadata.artist, *newLossless.metadata.artist)) continue;
+        if (c.durationSec <= 0.0) continue;
         if (std::abs(c.durationSec - newLossless.durationSec) > kMaxDurationGapSec) continue;
         out.push_back(std::move(c));
     }
@@ -44,6 +47,15 @@ std::vector<Track> SupersedeService::findCandidates(const Track& newLossless,
 
 void SupersedeService::apply(const TrackId& oldLossy, const TrackId& newLossless,
                              TrackRepository& tracks, PresetRepository& presets) const {
+    if (oldLossy == newLossless)
+        throw std::invalid_argument("supersede: old and new track are the same");
+    const auto oldTrack = tracks.find(oldLossy);
+    const auto newTrack = tracks.find(newLossless);
+    if (!oldTrack || oldTrack->codec != Codec::Lossy)
+        throw std::invalid_argument("supersede: old track must exist and be lossy");
+    if (!newTrack || newTrack->codec != Codec::Lossless)
+        throw std::invalid_argument("supersede: new track must exist and be lossless");
+
     // Memberships first, then the delete: TrackRepository::remove cascades
     // preset_tracks, so the reverse order would lose them. replaceTrackInPresets
     // is atomic (savepoint) and idempotent, and the old track still exists if
