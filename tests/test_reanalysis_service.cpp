@@ -13,6 +13,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -155,17 +156,66 @@ TEST_CASE("cancel_stops_early_and_second_run_finishes") {
     for (int i = 0; i < N; ++i) f.addPending("k" + std::to_string(i) + ".wav", 200.f + 37.f * static_cast<float>(i));
 
     std::atomic<bool> cancel{false};
+    // Cancel from the (serialised) progress callback: no write may start after it.
     const auto first = ReanalysisService{}.run(f.repo,
         [&](int d, int) { if (d >= 2) cancel = true; }, cancel);
-    CHECK(first.done >= 2);
-    CHECK(first.done < N);
+    CHECK(first.cancelled);
+    CHECK(first.done == 2);
     CHECK(static_cast<int>(f.repo.listNeedingReanalysis().size()) == N - first.done);
 
     cancel = false;
     const auto second = ReanalysisService{}.run(f.repo, nullptr, cancel);
+    CHECK_FALSE(second.cancelled);
     CHECK(second.done == N - first.done);  // finished ones were not redone
-    CHECK(first.done + second.done == N);
     CHECK(f.repo.listNeedingReanalysis().empty());
+}
+
+TEST_CASE("cancel_before_start_touches_nothing") {
+    Fixture f;
+    for (int i = 0; i < 4; ++i) f.addPending("s" + std::to_string(i) + ".wav", 200.f + 50.f * static_cast<float>(i));
+    std::atomic<bool> cancel{true};
+    const auto rep = ReanalysisService{}.run(f.repo, nullptr, cancel);
+    CHECK(rep.cancelled);
+    CHECK(rep.done == 0);
+    CHECK(f.repo.listNeedingReanalysis().size() == 4);
+}
+
+TEST_CASE("throwing_progress_callback_is_survivable_and_counts_consistent") {
+    Fixture f;
+    for (int i = 0; i < 4; ++i) f.addPending("t" + std::to_string(i) + ".wav", 200.f + 50.f * static_cast<float>(i));
+    fs::remove(f.dir.path / "t0.wav");  // exercise the missing-file branch too
+
+    const auto rep = ReanalysisService{}.run(f.repo,
+        [](int, int) { throw std::runtime_error("boom"); }, f.noCancel);
+    CHECK(rep.done == 3);
+    CHECK(rep.missingFile == 1);
+    CHECK(rep.failed == 0);
+    CHECK(f.repo.listNeedingReanalysis().size() == 1);
+}
+
+TEST_CASE("report_lists_paths_and_reasons") {
+    Fixture f;
+    f.addPending("ok.wav", 440.f);
+    const auto gone    = f.addPending("gone.wav", 300.f);
+    const auto changed = f.addPending("chg.wav", 500.f);
+    const auto broken  = f.addPending("bad.wav", 700.f);
+    fs::remove(gone.path);
+    writeWav(changed.path, 900.f);
+    {   // same hash recorded, but content no longer decodable: rewrite hash to match
+        std::ofstream(broken.path, std::ios::binary | std::ios::trunc) << "not audio";
+        auto t = broken; t.id.hash = sha256File(broken.path);
+        f.repo.remove(broken.id);
+        f.repo.save(t);
+    }
+    const auto rep = ReanalysisService{}.run(f.repo, nullptr, f.noCancel);
+    CHECK(rep.done == 1);
+    REQUIRE(rep.missingPaths.size() == 1);
+    CHECK(rep.missingPaths[0] == gone.path);
+    REQUIRE(rep.mismatchPaths.size() == 1);
+    CHECK(rep.mismatchPaths[0] == changed.path);
+    REQUIRE(rep.failedMessages.size() == 1);
+    CHECK(rep.failedMessages[0].rfind(broken.path + ": ", 0) == 0);
+    CHECK_FALSE(rep.cancelled);
 }
 
 TEST_CASE("update_analysis_keeps_preset_memberships") {
