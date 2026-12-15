@@ -242,6 +242,9 @@ struct StubTrackRepo : pb::TrackRepository {
         for (const auto& [k, t] : store) v.push_back(t);
         return v;
     }
+    std::vector<pb::Track> findByMetadata(const std::string&, const std::string&) const override {
+        return {};
+    }
     bool existsByBasenameAndSize(const std::string& basename, int64_t size) const override {
         namespace fs = std::filesystem;
         for (const auto& [k, t] : store)
@@ -317,6 +320,43 @@ TEST_CASE("IngestService::ingest single file: added=1, track stored") {
     REQUIRE(stored.metadata.title.has_value());
     CHECK(*stored.metadata.title == "AcoustID Title");
 
+    fs_ingest::remove(wav);
+}
+
+TEST_CASE("IngestService::ingest_sets_codec_and_duration") {
+    const auto wav = writeSineWav(
+        (fs_ingest::temp_directory_path() / "pb_ingest_codec.wav").string(),
+        440.f, 44100, 1.0f);
+
+    StubTrackRepo repo;
+    AlwaysFailMetadataProvider meta;
+    pb::IngestService svc;
+    REQUIRE(svc.ingest(wav, repo, meta).added == 1);
+
+    const auto& t = repo.store.begin()->second;
+    CHECK(t.codec == pb::Codec::Lossless);
+    CHECK(t.durationSec == doctest::Approx(1.0).epsilon(0.01));
+    CHECK(!t.needsReanalysis);
+    fs_ingest::remove(wav);
+}
+
+TEST_CASE("IngestService::ingest fills the enriched analysis fields") {
+    const auto wav = writeSineWav(
+        (fs_ingest::temp_directory_path() / "pb_ingest_enriched.wav").string(),
+        440.f, 44100, 1.0f);
+
+    StubTrackRepo repo;
+    AlwaysFailMetadataProvider meta;
+    pb::IngestService svc;
+    REQUIRE(svc.ingest(wav, repo, meta).added == 1);
+
+    const auto& a = repo.store.begin()->second.analysis;
+    CHECK(a.integratedLufs.has_value());
+    CHECK(a.plrDb.has_value());
+    CHECK(a.truePeakDbtp.has_value());
+    bool anyWidth = false;
+    for (const auto& w : a.bandWidthDb) anyWidth = anyWidth || w.has_value();
+    CHECK(anyWidth);
     fs_ingest::remove(wav);
 }
 

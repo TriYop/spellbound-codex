@@ -12,6 +12,8 @@ public:
     std::optional<Track> find(const TrackId& id) const override;
     std::optional<Track> findByPath(const std::string& path) const override;
     std::vector<Track>   search(const TrackFilter& filter) const override;
+    std::vector<Track>   findByMetadata(const std::string& title,
+                                        const std::string& artist) const override;
     bool                 existsByBasenameAndSize(const std::string& basename,
                                                  int64_t size) const override;
     void                 save(const Track& track) override;

@@ -4,6 +4,7 @@
 
 #include <sqlite3.h>
 #include <sstream>
+#include <stdexcept>
 
 namespace pb {
 
@@ -121,6 +122,46 @@ void SqlitePresetRepository::remove(const PresetId& id) {
     sqlite3_bind_text(st, 1, id.uuid.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_step(st);
     sqlite3_finalize(st);
+}
+
+void SqlitePresetRepository::replaceTrackInPresets(const TrackId& from, const TrackId& to) {
+    sqlite3* db = db_.handle();
+    // SAVEPOINT nests safely if the caller already holds a transaction.
+    auto run = [&](const char* sql) {
+        char* err = nullptr;
+        if (sqlite3_exec(db, sql, nullptr, nullptr, &err) != SQLITE_OK) {
+            const std::string msg = err ? err : "sqlite error";
+            sqlite3_free(err);
+            throw std::runtime_error("replaceTrackInPresets: " + msg);
+        }
+    };
+    auto step = [&](const char* sql) {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) != SQLITE_OK)
+            throw std::runtime_error("replaceTrackInPresets: prepare failed");
+        sqlite3_bind_text(st, 1, to.hash.c_str(),   -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, from.hash.c_str(), -1, SQLITE_TRANSIENT);
+        const int rc = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) throw std::runtime_error("replaceTrackInPresets: step failed");
+    };
+
+    run("SAVEPOINT pb_replace_track;");
+    try {
+        step("INSERT OR IGNORE INTO preset_tracks(preset_id, track_id)"
+             " SELECT preset_id, ? FROM preset_tracks WHERE track_id = ?;");
+        sqlite3_stmt* st = nullptr;
+        sqlite3_prepare_v2(db, "DELETE FROM preset_tracks WHERE track_id = ?;", -1, &st, nullptr);
+        sqlite3_bind_text(st, 1, from.hash.c_str(), -1, SQLITE_TRANSIENT);
+        const int rc = sqlite3_step(st);
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) throw std::runtime_error("replaceTrackInPresets: delete failed");
+        run("RELEASE pb_replace_track;");
+    } catch (...) {
+        sqlite3_exec(db, "ROLLBACK TO pb_replace_track; RELEASE pb_replace_track;",
+                     nullptr, nullptr, nullptr);
+        throw;
+    }
 }
 
 } // namespace pb

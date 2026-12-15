@@ -177,6 +177,22 @@ std::vector<Track> SqliteTrackRepository::search(const TrackFilter& filter) cons
     return results;
 }
 
+std::vector<Track> SqliteTrackRepository::findByMetadata(const std::string& title,
+                                                          const std::string& artist) const {
+    if (title.empty() || artist.empty()) return {};
+    const std::string sql = std::string(kSelectJoin) +
+        " WHERE LOWER(m.title) = LOWER(?) AND LOWER(m.artist) = LOWER(?)"
+        " ORDER BY t.added_at, t.id;";
+    sqlite3_stmt* st = nullptr;
+    sqlite3_prepare_v2(db_.handle(), sql.c_str(), -1, &st, nullptr);
+    sqlite3_bind_text(st, 1, title.c_str(),  -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, artist.c_str(), -1, SQLITE_TRANSIENT);
+    std::vector<Track> results;
+    while (sqlite3_step(st) == SQLITE_ROW) results.push_back(stmtToTrack(st));
+    sqlite3_finalize(st);
+    return results;
+}
+
 bool SqliteTrackRepository::existsByBasenameAndSize(const std::string& basename,
                                                       int64_t            size) const {
     sqlite3_stmt* st = nullptr;

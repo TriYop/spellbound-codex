@@ -20,6 +20,10 @@ public:
 
     virtual void save(const Preset& preset) = 0;     // insert or update
     virtual void remove(const PresetId& id) = 0;
+
+    // Atomically moves membership: every preset containing `from` gains `to`
+    // (unless already a member) and loses `from`. Both tracks must exist.
+    virtual void replaceTrackInPresets(const TrackId& from, const TrackId& to) = 0;
 };
 
 } // namespace pb

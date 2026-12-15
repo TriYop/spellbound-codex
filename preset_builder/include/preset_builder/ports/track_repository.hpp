@@ -19,6 +19,11 @@ public:
     // An empty TrackFilter returns all tracks.
     virtual std::vector<Track>   search(const TrackFilter& filter) const = 0;
 
+    // Tracks whose title AND artist equal the given ones, ignoring case
+    // (ASCII). Tracks lacking either field never match.
+    virtual std::vector<Track> findByMetadata(const std::string& title,
+                                              const std::string& artist) const = 0;
+
     // True if any stored track has the given filename (basename only, no
     // directory) and byte size. Used as a cheap pre-hash duplicate check.
     virtual bool existsByBasenameAndSize(const std::string& basename,
