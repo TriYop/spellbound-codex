@@ -44,7 +44,7 @@ void makeLegacy(const fs::path& file, bool withNoHashTrack = false) {
     rawExec(file, R"SQL(
 CREATE TABLE tracks (id INTEGER PRIMARY KEY, file_path TEXT NOT NULL UNIQUE, file_hash TEXT,
   duration_s REAL, sample_rate INTEGER, channels INTEGER, added_at TEXT DEFAULT (datetime('now')),
-  analyzed_at TEXT, file_size INTEGER DEFAULT 0);
+  analyzed_at TEXT);
 CREATE TABLE track_metadata (track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
   title TEXT, artist TEXT, album TEXT, year INTEGER, genre TEXT, mood TEXT, source TEXT,
   mb_recording_id TEXT, updated_at TEXT DEFAULT (datetime('now')));
@@ -55,10 +55,10 @@ CREATE TABLE presets (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, descrip
   xml_path TEXT, track_count INTEGER, created_at TEXT DEFAULT (datetime('now')));
 CREATE TABLE preset_tracks (preset_id INTEGER REFERENCES presets(id) ON DELETE CASCADE,
   track_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE, PRIMARY KEY (preset_id, track_id));
-INSERT INTO tracks(id,file_path,file_hash,duration_s,file_size,added_at) VALUES
-  (1,'/m/a.flac','hashA',200.5,1000,'2024-01-01 10:00:00'),
-  (2,'/m/b.mp3','hashB',180.0,2000,'2024-01-02 10:00:00'),
-  (3,'/m/c.ogg','hashC',90.0,3000,'2024-01-03 10:00:00');
+INSERT INTO tracks(id,file_path,file_hash,duration_s,added_at) VALUES
+  (1,'/m/a.flac','hashA',200.5,'2024-01-01 10:00:00'),
+  (2,'/m/b.mp3','hashB',180.0,'2024-01-02 10:00:00'),
+  (3,'/m/c.ogg','hashC',90.0,'2024-01-03 10:00:00');
 INSERT INTO track_metadata(track_id,title,artist,genre,source) VALUES (1,'Song A','Artist A','Rock','embedded_tags');
 INSERT INTO track_analysis VALUES (1,'[-20,-21,-22,-23,-24,-25,-26]','[1,0.9,0.8,0.7,0.6,0.5,0.4]',
   '[10,11,12,13,14,15,16]',-18.5,0.95,datetime('now'));
@@ -98,7 +98,6 @@ TEST_CASE("legacy import: imports tracks, presets and links") {
     const auto a = t.tracks.find({"hashA"});
     REQUIRE(a.has_value());
     CHECK(a->path == "/m/a.flac");
-    CHECK(a->fileSize == 1000);
     CHECK(a->durationSec == doctest::Approx(200.5));
     CHECK(a->metadata.title == "Song A");
     CHECK(a->analysis.bandRmsDb[0] == doctest::Approx(-20.f));
@@ -132,6 +131,8 @@ TEST_CASE("legacy import: twice is idempotent") {
     CHECK(r.error.empty());
     CHECK(r.tracks == 0);
     CHECK(r.skippedDuplicates == 3);
+    CHECK(r.presets == 0);
+    CHECK(r.links == 0);
     CHECK(t.presets.listAll().size() == 1);
     CHECK(t.presets.listAll()[0].trackIds.size() == 2);
 }
@@ -197,4 +198,26 @@ TEST_CASE("legacy import: progress reported every 100 tracks") {
     const auto r = t.svc.import(src.string(), t.tracks, t.presets, [&](int n) { calls.push_back(n); });
     CHECK(r.tracks == 253);
     CHECK(calls == std::vector<int>{100, 200});
+}
+
+TEST_CASE("legacy import: failure mid-import rolls back every track") {
+    TempDir d; const auto src = d.path / "legacy.db"; makeLegacy(src);
+    rawExec(src, "DROP TABLE preset_tracks; DROP TABLE presets;");
+    Target t;
+    const auto r = t.svc.import(src.string(), t.tracks, t.presets);
+    CHECK_FALSE(r.error.empty());
+    CHECK(r.tracks == 0);
+    CHECK(t.tracks.search({}).empty());
+}
+
+TEST_CASE("legacy import: preset name collision aborts and rolls back") {
+    TempDir d; const auto src = d.path / "legacy.db"; makeLegacy(src);
+    Target t;
+    pb::Preset other; other.id.uuid = "native-1"; other.name = "Rock ref";
+    t.presets.save(other);
+    const auto r = t.svc.import(src.string(), t.tracks, t.presets);
+    CHECK(r.error.find("Rock ref") != std::string::npos);
+    CHECK(t.tracks.search({}).empty());
+    REQUIRE(t.presets.listAll().size() == 1);
+    CHECK(t.presets.listAll()[0].id.uuid == "native-1");
 }

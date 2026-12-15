@@ -2,6 +2,7 @@
 
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -84,6 +85,9 @@ ImportReport LegacyImportService::import(const std::string& legacyDbPath,
         sqlite3* raw = nullptr;
         const int rc = sqlite3_open_v2(legacyDbPath.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr);
         DbPtr src(raw);
+        // The source is a WAL-mode database. A SQLITE_OPEN_READONLY connection
+        // never writes the main file (it only reads -wal/-shm when present),
+        // so the legacy database is left byte-identical.
         if (rc != SQLITE_OK)
             throw std::runtime_error("cannot open legacy database '" + legacyDbPath + "'");
 
@@ -94,7 +98,7 @@ ImportReport LegacyImportService::import(const std::string& legacyDbPath,
         int scanned = 0;
         {
             auto st = prepare(src.get(),
-                "SELECT t.id, t.file_path, t.file_hash, t.duration_s, t.file_size, t.added_at,"
+                "SELECT t.id, t.file_path, t.file_hash, t.duration_s, t.added_at,"
                 "       m.title, m.artist, m.album, m.genre, m.year, m.source,"
                 "       a.band_rms_db, a.band_correlation, a.band_transient_db,"
                 "       a.overall_rms_db, a.overall_correlation"
@@ -117,23 +121,23 @@ ImportReport LegacyImportService::import(const std::string& legacyDbPath,
                     t.id.hash   = hash;
                     t.path      = text(s, 1);
                     t.durationSec = sqlite3_column_double(s, 3);
-                    t.fileSize  = sqlite3_column_int64(s, 4);
-                    t.addedAt   = text(s, 5);
+                    t.addedAt   = text(s, 4);
+                    // No file_size in the legacy schema: fileSize stays 0.
                     t.codec     = codecFromPath(t.path);
                     t.needsReanalysis = true;
-                    t.metadata.title  = optText(s, 6);
-                    t.metadata.artist = optText(s, 7);
-                    t.metadata.album  = optText(s, 8);
-                    t.metadata.genre  = optText(s, 9);
-                    if (sqlite3_column_type(s, 10) != SQLITE_NULL)
-                        t.metadata.year = sqlite3_column_int(s, 10);
-                    t.metadata.source = parseSource(text(s, 11));
-                    if (sqlite3_column_type(s, 12) != SQLITE_NULL) {
-                        t.analysis.bandRmsDb       = parseArray(text(s, 12));
-                        t.analysis.bandCorr        = parseArray(text(s, 13));
-                        t.analysis.bandTransientDb = parseArray(text(s, 14));
-                        t.analysis.overallRmsDb    = static_cast<float>(sqlite3_column_double(s, 15));
-                        t.analysis.overallCorr     = static_cast<float>(sqlite3_column_double(s, 16));
+                    t.metadata.title  = optText(s, 5);
+                    t.metadata.artist = optText(s, 6);
+                    t.metadata.album  = optText(s, 7);
+                    t.metadata.genre  = optText(s, 8);
+                    if (sqlite3_column_type(s, 9) != SQLITE_NULL)
+                        t.metadata.year = sqlite3_column_int(s, 9);
+                    t.metadata.source = parseSource(text(s, 10));
+                    if (sqlite3_column_type(s, 11) != SQLITE_NULL) {
+                        t.analysis.bandRmsDb       = parseArray(text(s, 11));
+                        t.analysis.bandCorr        = parseArray(text(s, 12));
+                        t.analysis.bandTransientDb = parseArray(text(s, 13));
+                        t.analysis.overallRmsDb    = static_cast<float>(sqlite3_column_double(s, 14));
+                        t.analysis.overallCorr     = static_cast<float>(sqlite3_column_double(s, 15));
                     }
                     tracks.save(t);
                     ++report.tracks;
@@ -150,6 +154,7 @@ ImportReport LegacyImportService::import(const std::string& legacyDbPath,
                 "SELECT id, name, COALESCE(description,''), COALESCE(created_at,'') FROM presets ORDER BY id;");
             auto ls = prepare(src.get(),
                 "SELECT track_id FROM preset_tracks WHERE preset_id = ? ORDER BY track_id;");
+            const auto existing = presets.listAll();
             while (sqlite3_step(ps.get()) == SQLITE_ROW) {
                 Preset p;
                 const auto pid = sqlite3_column_int64(ps.get(), 0);
@@ -157,15 +162,24 @@ ImportReport LegacyImportService::import(const std::string& legacyDbPath,
                 p.name        = text(ps.get(), 1);
                 p.description = text(ps.get(), 2);
                 p.createdAt   = text(ps.get(), 3);
+                const Preset* known = nullptr;
+                for (const auto& e : existing) {
+                    if (e.id.uuid == p.id.uuid) known = &e;
+                    else if (e.name == p.name)
+                        throw std::runtime_error("preset name already exists in the target database: '" + p.name + "'");
+                }
                 sqlite3_reset(ls.get());
                 sqlite3_bind_int64(ls.get(), 1, pid);
                 while (sqlite3_step(ls.get()) == SQLITE_ROW) {
                     const auto it = hashById.find(sqlite3_column_int64(ls.get(), 0));
-                    if (it != hashById.end()) p.trackIds.push_back({it->second});
+                    if (it == hashById.end()) continue;
+                    p.trackIds.push_back({it->second});
+                    const bool had = known && std::find(known->trackIds.begin(), known->trackIds.end(),
+                                                        TrackId{it->second}) != known->trackIds.end();
+                    if (!had) ++report.links;
                 }
                 presets.save(p);
-                ++report.presets;
-                report.links += static_cast<int>(p.trackIds.size());
+                if (!known) ++report.presets;
             }
         }
         tx.commit();
