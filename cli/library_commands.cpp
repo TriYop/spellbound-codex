@@ -18,7 +18,7 @@
 namespace mtcli {
 
 int importLegacy(const std::string& dbPath, const std::string& legacyPath,
-                 std::ostream& out, std::ostream& err) {
+                 std::ostream& out, std::ostream& err, bool force) {
     try {
         const std::string from = legacyPath.empty() ? pb::LegacyImportService::defaultLegacyPath()
                                                     : legacyPath;
@@ -29,7 +29,12 @@ int importLegacy(const std::string& dbPath, const std::string& legacyPath,
         pb::Database db(dbPath);
         pb::SqliteTrackRepository tracks(db);
         pb::SqlitePresetRepository presets(db);
-        const auto r = pb::LegacyImportService(db).import(from, tracks, presets);
+        const auto r = pb::LegacyImportService(db).import(from, tracks, presets, {}, force);
+        if (r.alreadyImported) {
+            err << "erreur : l'ancienne base a déjà été importée. Utilisez --force pour "
+                   "n'ajouter que les presets manquants (rien n'est modifié ni supprimé).\n";
+            return kExitError;
+        }
         if (!r.error.empty()) {
             err << "erreur : " << r.error << '\n';
             return kExitError;

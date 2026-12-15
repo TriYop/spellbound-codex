@@ -75,18 +75,71 @@ TEST_CASE("legacy import: imported tracks need reanalysis") {
     }
 }
 
-TEST_CASE("legacy import: twice is idempotent") {
+TEST_CASE("legacy import: second run is refused without force") {
     TempDir d; const auto src = d.path / "legacy.db"; makeLegacy(src);
     Target t;
-    t.svc.import(src.string(), t.tracks, t.presets);
+    REQUIRE(t.svc.import(src.string(), t.tracks, t.presets).error.empty());
+    CHECK(pb::LegacyImportService::alreadyImported(t.presets));
     const auto r = t.svc.import(src.string(), t.tracks, t.presets);
-    CHECK(r.error.empty());
+    CHECK(r.alreadyImported);
+    CHECK_FALSE(r.error.empty());
     CHECK(r.tracks == 0);
-    CHECK(r.skippedDuplicates == 3);
-    CHECK(r.presets == 0);
-    CHECK(r.links == 0);
     CHECK(t.presets.listAll().size() == 1);
     CHECK(t.presets.listAll()[0].trackIds.size() == 2);
+}
+
+TEST_CASE("legacy import: nothing imported yet is not alreadyImported") {
+    Target t;
+    pb::Preset native; native.id.uuid = "native-1"; native.name = "Mine";
+    t.presets.save(native);
+    CHECK_FALSE(pb::LegacyImportService::alreadyImported(t.presets));
+}
+
+TEST_CASE("legacy import: forced re-run adds nothing and keeps later edits") {
+    TempDir d; const auto src = d.path / "legacy.db"; makeLegacy(src);
+    Target t;
+    REQUIRE(t.svc.import(src.string(), t.tracks, t.presets).error.empty());
+
+    // Later edits: rename the preset, drop hashB from it, delete track hashC,
+    // and supersede-like move hashA -> a native lossless track.
+    auto p = *t.presets.find({"legacy-1"});
+    p.name = "Renamed";
+    p.trackIds = {{"hashA"}};
+    t.presets.save(p);
+    t.tracks.remove({"hashC"});
+    pb::Track flac; flac.id.hash = "native-flac"; flac.path = "/n/a.flac";
+    t.tracks.save(flac);
+    t.presets.replaceTrackInPresets({"hashA"}, {"native-flac"});
+    t.tracks.remove({"hashA"});
+
+    const auto r = t.svc.import(src.string(), t.tracks, t.presets, {}, /*force=*/true);
+    CHECK(r.error.empty());
+    CHECK(r.tracks == 0);
+    CHECK(r.presets == 0);
+    CHECK(r.links == 0);
+    const auto after = *t.presets.find({"legacy-1"});
+    CHECK(after.name == "Renamed");
+    REQUIRE(after.trackIds.size() == 1);
+    CHECK(after.trackIds[0].hash == "native-flac");
+    CHECK_FALSE(t.tracks.find({"hashA"}).has_value());
+    CHECK_FALSE(t.tracks.find({"hashC"}).has_value());
+}
+
+TEST_CASE("legacy import: forced re-run adds a legacy preset not yet imported") {
+    TempDir d; const auto src = d.path / "legacy.db"; makeLegacy(src);
+    Target t;
+    REQUIRE(t.svc.import(src.string(), t.tracks, t.presets).error.empty());
+    rawExec(src, "INSERT INTO tracks(id,file_path,file_hash) VALUES (7,'/m/n.wav','hashN');"
+                 "INSERT INTO presets(id,name) VALUES (2,'New ref');"
+                 "INSERT INTO preset_tracks VALUES (2,7),(2,2);");
+    const auto r = t.svc.import(src.string(), t.tracks, t.presets, {}, true);
+    CHECK(r.error.empty());
+    CHECK(r.presets == 1);
+    CHECK(r.links == 2);
+    CHECK(r.tracks == 1);
+    REQUIRE(t.presets.find({"legacy-2"}).has_value());
+    CHECK(t.presets.find({"legacy-2"})->trackIds.size() == 2);
+    CHECK(t.presets.find({"legacy-1"})->trackIds.size() == 2);
 }
 
 TEST_CASE("legacy import: source file is unchanged") {
@@ -191,4 +244,17 @@ TEST_CASE("legacy import: decimals parse exactly under a comma-decimal locale") 
     CHECK(a->analysis.bandRmsDb[6] == -43.57f);
     CHECK(a->analysis.bandCorr[2] == 0.125f);
     CHECK(a->analysis.overallRmsDb == -18.25f);
+}
+
+TEST_CASE("legacy import: file_size is kept when the source has a valid one") {
+    TempDir d; const auto src = d.path / "legacy.db"; makeLegacy(src);
+    rawExec(src, "ALTER TABLE tracks ADD COLUMN file_size INTEGER DEFAULT 0;"
+                 "UPDATE tracks SET file_size = 4321 WHERE id = 1;"
+                 "UPDATE tracks SET file_size = NULL WHERE id = 2;"
+                 "UPDATE tracks SET file_size = -5 WHERE id = 3;");
+    Target t;
+    REQUIRE(t.svc.import(src.string(), t.tracks, t.presets).error.empty());
+    CHECK(t.tracks.find({"hashA"})->fileSize == 4321);
+    CHECK(t.tracks.find({"hashB"})->fileSize == 0);
+    CHECK(t.tracks.find({"hashC"})->fileSize == 0);
 }

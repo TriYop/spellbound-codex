@@ -10,9 +10,11 @@ inline constexpr int kExitOk      = 0;
 inline constexpr int kExitError   = 1;
 inline constexpr int kExitPending = 2;  // finished, but tracks remain pending
 
-// `library import-legacy [--from PATH]`: empty legacyPath = default location.
+// `library import-legacy [--from PATH] [--force]`: empty legacyPath = default
+// location. One-shot: refused (kExitError) once imported unless `force`, which
+// only adds legacy presets not imported yet (never rewrites anything).
 int importLegacy(const std::string& dbPath, const std::string& legacyPath,
-                 std::ostream& out, std::ostream& err);
+                 std::ostream& out, std::ostream& err, bool force = false);
 
 // `library reanalyse [--jobs N]`: jobs 0 = hardware_concurrency.
 // Returns kExitPending if any track is still pending afterwards.

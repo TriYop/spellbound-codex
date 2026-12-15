@@ -251,3 +251,19 @@ TEST_CASE("reanalysis_summary_reports_pending_and_caps_lists") {
     CHECK(text.find("/x/19") != std::string::npos);
     CHECK(text.find("/x/20") == std::string::npos);
 }
+
+TEST_CASE("cli_import_legacy_second_run_refused_unless_forced") {
+    TempDir d;
+    legacyfx::makeLegacy(d.path / "legacy.db");
+    const auto db = (d.path / "new.db").string();
+    const auto legacy = (d.path / "legacy.db").string();
+    std::ostringstream o1, e1;
+    REQUIRE(mtcli::importLegacy(db, legacy, o1, e1) == mtcli::kExitOk);
+    std::ostringstream o2, e2;
+    CHECK(mtcli::importLegacy(db, legacy, o2, e2) == mtcli::kExitError);
+    CHECK(e2.str().find("--force") != std::string::npos);
+    std::ostringstream o3, e3;
+    CHECK(mtcli::importLegacy(db, legacy, o3, e3, /*force=*/true) == mtcli::kExitOk);
+    CHECK(runCli({"library", "import-legacy", "--from", legacy}, db).rc == mtcli::kExitError);
+    CHECK(runCli({"library", "import-legacy", "--from", legacy, "--force"}, db).rc == mtcli::kExitOk);
+}

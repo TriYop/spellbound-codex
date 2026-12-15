@@ -63,6 +63,7 @@ private slots:
 private:
     PresetBuilderCtx& ctx_;
     ReanalysisWorker* worker_ = nullptr;
+    bool importDone_ = false;  // a legacy import succeeded in this session
 
     QPushButton*  importBtn_    = nullptr;
     QPushButton*  reanalyseBtn_ = nullptr;

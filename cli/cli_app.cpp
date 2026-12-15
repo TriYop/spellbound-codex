@@ -239,9 +239,13 @@ int runMain(int argc, char** argv, std::ostream& cout_, std::ostream& cerr_,
     lib->require_subcommand(1);
     auto* imp = lib->add_subcommand("import-legacy", "Import the legacy Python preset-builder database");
     std::string legacyFrom;
-    imp->add_option("--from", legacyFrom, "Legacy database path (default: ~/.config/MixAdvice/preset_builder.db)");
+    imp->add_option("--from", legacyFrom, "Legacy database path (default: $XDG_CONFIG_HOME/MixAdvice/preset_builder.db, else ~/.config/MixAdvice/preset_builder.db)");
+    bool legacyForce = false;
+    imp->add_flag("--force", legacyForce,
+                  "Re-run after a previous import: only add legacy presets not imported yet "
+                  "(never modifies or deletes anything)");
     imp->callback([&] {
-        libraryExit = mtcli::importLegacy(dbPath(), legacyFrom, cout_, cerr_);
+        libraryExit = mtcli::importLegacy(dbPath(), legacyFrom, cout_, cerr_, legacyForce);
     });
     auto* rea = lib->add_subcommand("reanalyse", "Re-analyse tracks flagged as pending (exit 2 if some remain)");
     unsigned reJobs = 0;

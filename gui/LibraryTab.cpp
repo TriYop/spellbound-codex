@@ -89,14 +89,30 @@ void LibraryTab::waitForWorker() {
 }
 
 void LibraryTab::onImportLegacy() {
+    // One-shot: once imported, a re-run only adds missing legacy presets and
+    // must be confirmed explicitly.
+    bool force = false;
+    if (pb::LegacyImportService::alreadyImported(ctx_.presets)) {
+        const auto answer = QMessageBox::question(
+            this, "Import",
+            QString::fromUtf8("L'ancienne base a déjà été importée.\n\nRelancer l'import en mode forcé ? "
+                              "Seuls les presets absents (et leurs pistes) seront ajoutés ; rien n'est "
+                              "modifié ni supprimé."),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) return;
+        force = true;
+    }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const auto r = pb::LegacyImportService(ctx_.db).import(
-        pb::LegacyImportService::defaultLegacyPath(), ctx_.tracks, ctx_.presets);
+        pb::LegacyImportService::defaultLegacyPath(), ctx_.tracks, ctx_.presets, {}, force);
     QApplication::restoreOverrideCursor();
     if (!r.error.empty()) {
         QMessageBox::warning(this, "Import", QString::fromStdString(r.error));
         return;
     }
+    importDone_ = true;
+    importBtn_->setEnabled(false);
+    importBtn_->setToolTip(QString::fromUtf8("Ancienne base déjà importée"));
     status_->setPlainText(QString::fromUtf8("Import : %1 pistes, %2 presets, %3 liens ; %4 doublons ignorés, "
                                        "%5 sans empreinte ignorées. Lancez la ré-analyse.")
                          .arg(r.tracks).arg(r.presets).arg(r.links)
@@ -126,7 +142,8 @@ void LibraryTab::onReport(pb::ReanalysisReport r) {
     cancelBtn_->setEnabled(false);
     reanalyseBtn_->setEnabled(true);
     supersedeBtn_->setEnabled(true);
-    importBtn_->setEnabled(QFile::exists(QString::fromStdString(pb::LegacyImportService::defaultLegacyPath())));
+    importBtn_->setEnabled(!importDone_ &&
+                           QFile::exists(QString::fromStdString(pb::LegacyImportService::defaultLegacyPath())));
     if (progress_->maximum() == 0) progress_->setRange(0, 1);
     status_->setPlainText(QString::fromStdString(pb::summarize(r)));
     emit busy(false);
