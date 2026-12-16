@@ -16,6 +16,8 @@ struct SupersedePair {
 // Lets a newly added lossless file replace a lossy twin already in the library.
 // Detection is advisory only (ingest never replaces anything itself); the
 // replacement happens solely when the caller confirms via apply().
+// Tracks whose title/artist come from the file name (MetadataSource::filename)
+// are never proposed, neither as the old track nor as the new one.
 class SupersedeService {
 public:
     // Lossy tracks that look like the same recording as `newLossless`: same

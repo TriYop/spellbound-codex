@@ -64,7 +64,7 @@ Codex is the only preset builder. `preset_builder/` is a Qt-free hexagonal libra
 - **Export:** presets are written as v2 XML to the user presets dir. File names are sanitised; when sanitisation changes a name (or a different file already owns it), a hash suffix is appended so nothing is silently overwritten.
 - **Legacy import:** one-shot, read-only import of the old Python database: `mastertweak library import-legacy [--from PATH]` (default `~/.config/MixAdvice/preset_builder.db`). Imported tracks are flagged for re-analysis.
 - **Re-analysis:** `mastertweak library reanalyse [--jobs N]` is resumable and parallel; exit codes 0 = done, 1 = error, 2 = some tracks still pending.
-- **Supersede:** a lossy track can be replaced by a lossless twin. `mastertweak library supersede --list` is read-only; applying requires explicit confirmation in the GUI (Bibliothèque tab).
+- **Supersede:** a lossy track can be replaced by a lossless twin (same title and artist ignoring case, durations known and within 3 s). Tracks whose metadata is only filename-derived are never eligible, on either side. `mastertweak library supersede --list` is read-only; applying requires explicit confirmation in the GUI (Bibliothèque tab).
 - **Similar selection:** a `TrackIndex` port (in-memory adapter) finds neighbours of a selection using the enriched distance; used by the GUI.
 
 ## Architecture

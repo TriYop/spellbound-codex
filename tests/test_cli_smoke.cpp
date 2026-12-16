@@ -106,6 +106,7 @@ TEST_CASE("cli_supersede_list_prints_pairs_read_only") {
     const auto db = (d.path / "new.db").string();
     pb::Track lossy; lossy.id.hash = "l"; lossy.path = "/m/a.mp3"; lossy.codec = pb::Codec::Lossy;
     lossy.metadata.title = "Song"; lossy.metadata.artist = "Art"; lossy.durationSec = 100;
+    lossy.metadata.source = pb::MetadataSource::embedded_tags;
     pb::Track loss = lossy; loss.id.hash = "f"; loss.path = "/m/a.flac"; loss.codec = pb::Codec::Lossless;
     addTrack(db, lossy); addTrack(db, loss);
     std::ostringstream out, err;
@@ -140,6 +141,7 @@ TEST_CASE("supersede_find_all_pairs_pairs_lossy_twin_with_lossless") {
     pb::SqliteTrackRepository repo(db);
     pb::Track lossy; lossy.id.hash = "l"; lossy.path = "/m/a.mp3"; lossy.codec = pb::Codec::Lossy;
     lossy.metadata.title = "S"; lossy.metadata.artist = "A"; lossy.durationSec = 50;
+    lossy.metadata.source = pb::MetadataSource::embedded_tags;
     pb::Track loss = lossy; loss.id.hash = "f"; loss.path = "/m/a.flac"; loss.codec = pb::Codec::Lossless;
     repo.save(lossy); repo.save(loss);
     const auto pairs = pb::SupersedeService{}.findAllPairs(repo);
@@ -231,6 +233,7 @@ TEST_CASE("supersede_find_all_pairs_one_pair_per_lossy_track") {
     pb::SqliteTrackRepository repo(db);
     pb::Track lossy; lossy.id.hash = "l"; lossy.path = "/m/a.mp3"; lossy.codec = pb::Codec::Lossy;
     lossy.metadata.title = "S"; lossy.metadata.artist = "A"; lossy.durationSec = 50;
+    lossy.metadata.source = pb::MetadataSource::embedded_tags;
     pb::Track f1 = lossy; f1.id.hash = "f2"; f1.path = "/m/a2.flac"; f1.codec = pb::Codec::Lossless;
     pb::Track f2 = f1;    f2.id.hash = "f1"; f2.path = "/m/a1.flac";
     repo.save(lossy); repo.save(f1); repo.save(f2);

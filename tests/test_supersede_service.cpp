@@ -22,6 +22,7 @@ Track makeTrack(const std::string& id, const std::string& title, const std::stri
     t.durationSec = duration;
     if (!title.empty())  t.metadata.title  = title;
     if (!artist.empty()) t.metadata.artist = artist;
+    t.metadata.source = MetadataSource::embedded_tags;  // filename-derived never matches
     return t;
 }
 
@@ -197,4 +198,94 @@ TEST_CASE("replaceTrackInPresets_moves_directly_and_rolls_back_when_target_missi
     CHECK_THROWS(f.presets.replaceTrackInPresets(TrackId{"new"}, TrackId{"ghost"}));
     CHECK(f.members("p3") == std::vector<std::string>{"new"});
     CHECK(f.members("p1") == std::vector<std::string>{"new"});
+}
+
+// ── I2: filename-derived metadata is never proposed ──────────────────────────
+
+TEST_CASE("filename_sourced_tracks_are_never_candidates") {
+    Fixture f;
+    auto byName = makeTrack("old-fn", "Song", "Band", Codec::Lossy, 180.0);
+    byName.metadata.source = MetadataSource::filename;
+    f.add(byName);
+    f.add(makeTrack("old-ac", "Song", "Band", Codec::Lossy, 180.0));
+    auto acoustid = makeTrack("old-id", "Song", "Band", Codec::Lossy, 180.0);
+    acoustid.metadata.source = MetadataSource::acoustid;
+    f.add(acoustid);
+
+    const auto fresh = f.add(makeTrack("new", "Song", "Band", Codec::Lossless, 180.0));
+    const auto c = f.svc.findCandidates(fresh, f.tracks);
+    REQUIRE(c.size() == 2);
+    for (const auto& t : c) CHECK(t.id.hash != "old-fn");
+
+    auto freshByName = makeTrack("new-fn", "Song", "Band", Codec::Lossless, 180.0);
+    freshByName.metadata.source = MetadataSource::filename;
+    f.add(freshByName);
+    CHECK(f.svc.findCandidates(freshByName, f.tracks).empty());
+}
+
+TEST_CASE("find_all_pairs_applies_the_source_rule") {
+    Fixture f;
+    auto lossyFn = makeTrack("a-lossy", "One", "Band", Codec::Lossy, 100.0);
+    lossyFn.metadata.source = MetadataSource::filename;
+    f.add(lossyFn);
+    f.add(makeTrack("a-flac", "One", "Band", Codec::Lossless, 100.0));
+    f.add(makeTrack("b-lossy", "Two", "Band", Codec::Lossy, 100.0));
+    auto flacFn = makeTrack("b-flac", "Two", "Band", Codec::Lossless, 100.0);
+    flacFn.metadata.source = MetadataSource::filename;
+    f.add(flacFn);
+    f.add(makeTrack("c-lossy", "Three", "Band", Codec::Lossy, 100.0));
+    f.add(makeTrack("c-flac", "Three", "Band", Codec::Lossless, 101.0));
+    const auto pairs = f.svc.findAllPairs(f.tracks);
+    REQUIRE(pairs.size() == 1);
+    CHECK(pairs[0].oldLossy.id.hash == "c-lossy");
+    CHECK(pairs[0].newLossless.id.hash == "c-flac");
+}
+
+// ── I3: findAllPairs is one scan, grouped in memory ──────────────────────────
+
+namespace {
+
+// Counts repository reads; forwards everything to the SQLite repository.
+struct CountingRepo : TrackRepository {
+    TrackRepository& inner;
+    mutable int searches = 0, metadataLookups = 0;
+    explicit CountingRepo(TrackRepository& r) : inner(r) {}
+    std::optional<Track> find(const TrackId& id) const override { return inner.find(id); }
+    std::optional<Track> findByPath(const std::string& p) const override { return inner.findByPath(p); }
+    std::vector<Track> search(const TrackFilter& f) const override { ++searches; return inner.search(f); }
+    std::vector<Track> findByMetadata(const std::string& t, const std::string& a) const override {
+        ++metadataLookups; return inner.findByMetadata(t, a);
+    }
+    bool existsByBasenameAndSize(const std::string& b, int64_t s) const override {
+        return inner.existsByBasenameAndSize(b, s);
+    }
+    void save(const Track& t) override { inner.save(t); }
+    std::vector<Track> listNeedingReanalysis() const override { return inner.listNeedingReanalysis(); }
+    void updateAnalysis(const TrackId& id, const TrackAnalysis& a, double d, Codec c) override {
+        inner.updateAnalysis(id, a, d, c);
+    }
+    void remove(const TrackId& id) override { inner.remove(id); }
+};
+
+} // namespace
+
+TEST_CASE("find_all_pairs_scans_the_library_once") {
+    Fixture f;
+    for (int i = 0; i < 20; ++i) {
+        const auto n = std::to_string(i);
+        f.add(makeTrack("l" + n, "Song " + n, "Band", Codec::Lossy, 100.0 + i));
+        f.add(makeTrack("f" + n, "song " + n, "BAND", Codec::Lossless, 101.0 + i));  // case differs
+    }
+    f.add(makeTrack("far-l", "Far", "Band", Codec::Lossy, 100.0));
+    f.add(makeTrack("far-f", "Far", "Band", Codec::Lossless, 103.5));      // > 3 s apart
+    f.add(makeTrack("zero-l", "Zero", "Band", Codec::Lossy, 0.0));
+    f.add(makeTrack("zero-f", "Zero", "Band", Codec::Lossless, 0.0));      // unknown durations
+    CountingRepo repo(f.tracks);
+    const auto pairs = f.svc.findAllPairs(repo);
+    CHECK(repo.searches == 1);
+    CHECK(repo.metadataLookups == 0);
+    REQUIRE(pairs.size() == 20);
+    for (size_t i = 1; i < pairs.size(); ++i)  // ordered by old lossy hash
+        CHECK(pairs[i - 1].oldLossy.id.hash < pairs[i].oldLossy.id.hash);
+    for (const auto& p : pairs) CHECK(p.newLossless.id.hash == "f" + p.oldLossy.id.hash.substr(1));
 }

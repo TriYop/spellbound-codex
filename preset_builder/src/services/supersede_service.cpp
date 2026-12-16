@@ -1,12 +1,10 @@
 #include "preset_builder/services/supersede_service.hpp"
 
-#include <map>
-
-#include <algorithm>
-#include <cctype>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace pb {
 
@@ -16,55 +14,72 @@ constexpr double kMaxDurationGapSec = 3.0;
 
 bool nonEmpty(const std::optional<std::string>& s) { return s && !s->empty(); }
 
-bool equalsIgnoreCase(const std::string& a, const std::string& b) {
-    return a.size() == b.size() &&
-           std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) {
-               return std::tolower(x) == std::tolower(y);
-           });
+// ASCII only, matching SQLite's LOWER() used by findByMetadata.
+std::string asciiLower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+// Whether a track may take part in a replacement, on either side. Title/artist
+// guessed from the file name are too weak to justify deleting a track, and an
+// unknown duration cannot be compared.
+bool isComparable(const Track& t) {
+    return t.metadata.source != MetadataSource::filename && t.durationSec > 0.0 &&
+           nonEmpty(t.metadata.title) && nonEmpty(t.metadata.artist);
+}
+
+using SongKey = std::pair<std::string, std::string>;  // title, artist
+
+// Precondition: isComparable(t).
+SongKey songKey(const Track& t) {
+    return {asciiLower(*t.metadata.title), asciiLower(*t.metadata.artist)};
+}
+
+bool durationsMatch(const Track& a, const Track& b) {
+    return std::abs(a.durationSec - b.durationSec) <= kMaxDurationGapSec;
 }
 
 } // namespace
 
 std::vector<Track> SupersedeService::findCandidates(const Track& newLossless,
                                                     const TrackRepository& tracks) const {
-    if (newLossless.codec != Codec::Lossless) return {};
-    if (newLossless.durationSec <= 0.0) return {};  // unknown duration: cannot compare
-    if (!nonEmpty(newLossless.metadata.title) || !nonEmpty(newLossless.metadata.artist))
-        return {};
+    if (newLossless.codec != Codec::Lossless || !isComparable(newLossless)) return {};
 
     std::vector<Track> out;
     for (auto& c : tracks.findByMetadata(*newLossless.metadata.title,
                                          *newLossless.metadata.artist)) {
-        if (c.id == newLossless.id) continue;
-        if (c.codec != Codec::Lossy) continue;
-        if (!nonEmpty(c.metadata.title) || !nonEmpty(c.metadata.artist)) continue;
-        if (!equalsIgnoreCase(*c.metadata.title, *newLossless.metadata.title) ||
-            !equalsIgnoreCase(*c.metadata.artist, *newLossless.metadata.artist)) continue;
-        if (c.durationSec <= 0.0) continue;
-        if (std::abs(c.durationSec - newLossless.durationSec) > kMaxDurationGapSec) continue;
+        if (c.id == newLossless.id || c.codec != Codec::Lossy || !isComparable(c)) continue;
+        if (songKey(c) != songKey(newLossless) || !durationsMatch(c, newLossless)) continue;
         out.push_back(std::move(c));
     }
     return out;
 }
 
 std::vector<SupersedePair> SupersedeService::findAllPairs(const TrackRepository& tracks) const {
+    // One scan, grouped in memory: this runs on the UI thread.
+    const auto all = tracks.search({});
+    std::map<SongKey, std::vector<const Track*>> lossless;
+    for (const auto& t : all)
+        if (t.codec == Codec::Lossless && isComparable(t)) lossless[songKey(t)].push_back(&t);
+
     // One pair per lossy track, so a lossy file with several lossless twins can
     // never yield conflicting replacements. The twin with the smallest hash
-    // wins (deterministic).
+    // wins; pairs are ordered by the lossy track's hash.
     std::map<std::string, SupersedePair> byOld;
-    for (const auto& t : tracks.search({})) {
-        if (t.codec != Codec::Lossless) continue;
-        for (auto& old : findCandidates(t, tracks)) {
-            const std::string key = old.id.hash;  // copy: `old` is moved below
-            auto it = byOld.find(key);
-            if (it == byOld.end())
-                byOld.emplace(key, SupersedePair{std::move(old), t});
-            else if (t.id.hash < it->second.newLossless.id.hash)
-                it->second.newLossless = t;
-        }
+    for (const auto& old : all) {
+        if (old.codec != Codec::Lossy || !isComparable(old)) continue;
+        const auto group = lossless.find(songKey(old));
+        if (group == lossless.end()) continue;
+        const Track* best = nullptr;
+        for (const Track* t : group->second)
+            if (durationsMatch(old, *t) && (!best || t->id.hash < best->id.hash)) best = t;
+        if (best) byOld.emplace(old.id.hash, SupersedePair{old, *best});
     }
+
     std::vector<SupersedePair> pairs;
-    for (auto& [h, p] : byOld) pairs.push_back(std::move(p));
+    pairs.reserve(byOld.size());
+    for (auto& [hash, pair] : byOld) pairs.push_back(std::move(pair));
     return pairs;
 }
 

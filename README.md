@@ -166,7 +166,7 @@ Reference-library maintenance (no `--preset` needed):
 |---|---|
 | `library import-legacy [--from PATH]` | One-shot, read-only import of the old Python preset-builder database (default `~/.config/MixAdvice/preset_builder.db`) |
 | `library reanalyse [--jobs N]` | Resumable parallel re-analysis of pending tracks; exit 0 = done, 1 = error, 2 = tracks remain |
-| `library supersede --list` | List lossy tracks that have a lossless twin (read-only; applying is done in the GUI) |
+| `library supersede --list` | List lossy tracks that have a lossless twin (read-only; applying is done in the GUI). Tracks whose title/artist come only from the file name are never listed |
 
 ### Built-in loudness targets
 
@@ -217,7 +217,7 @@ The Preset Builder dialog (`Manage Presets` button) creates custom presets from 
 2. **Browse & Tag** — filter by genre/artist, assign tags, play tracks (if file is available on disk), fetch metadata from AcoustID or embedded ID3 tags.
 3. **Auto-Discover** — clusters the library by spectral similarity; proposes preset candidates with suggested names.
 4. **Create Preset** — select a group of tracks (or pick similar tracks from a selection); statistical averaging produces `bandRmsDb`, `bandTransientDb`, etc., plus integrated LUFS, true peak, PLR, LRA and per-band width; export as v2 XML to `~/.local/share/spellbound/presets/`. A hash suffix is added to the file name when sanitisation would change the preset name.
-5. **Bibliothèque** — import the legacy Python database, run the resumable re-analysis, and review lossy tracks that can be superseded by a lossless twin (confirmation required).
+5. **Bibliothèque** — import the legacy Python database, run the resumable re-analysis, and review lossy tracks that can be superseded by a lossless twin (confirmation required; tracks identified only by their file name are never proposed).
 
 The preset builder stores data in `~/.local/share/spellbound/preset_builder.db` (SQLite, versioned schema with automatic migrations), independent of MixAdvice. Codex is the only preset builder; the old Python `preset-builder` is retired.
 
