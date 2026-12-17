@@ -13,6 +13,7 @@ QT_BEGIN_NAMESPACE
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 class QTableWidget;
 class QTableWidgetItem;
 class QTimer;
@@ -59,6 +60,7 @@ private slots:
     void onExportDefault();
     void onSaveAs();
     void onAutoDiscover();
+    void onSelectSimilar();
 
 private:
     void populateTrackTable(const std::vector<pb::Track>& tracks);
@@ -90,6 +92,7 @@ private:
     QPushButton* exportBtn_       = nullptr;
     QPushButton* saveAsBtn_       = nullptr;
     QPushButton* autoDiscoverBtn_ = nullptr;
+    QSpinBox*    similarCount_    = nullptr;
 
     // State
     std::set<std::string>  selectedHashes_;   // persists across filter changes

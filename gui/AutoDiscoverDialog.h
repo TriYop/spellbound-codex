@@ -66,7 +66,6 @@ private:
     void populateGroupList();
     void populateTrackTable(int groupIdx);
     void selectNextUnsaved();
-    std::string buildOutputPath(const std::string& name) const;
 
     PresetBuilderCtx& ctx_;
 

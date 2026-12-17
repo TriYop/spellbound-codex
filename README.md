@@ -49,7 +49,7 @@ cmake -B build -G Ninja -DMASTERTWEAK_BUILD_GUI=OFF
 ### Run
 
 No genre presets are bundled in this repo yet — build one with the GUI's Preset Builder
-(see below), or drop a MixAdvice-exported XML into `~/.config/MixAdvice/Presets/`, then
+(see below), or drop a MixAdvice-exported XML into `~/.local/share/spellbound/presets/`, then
 reference it by name or pass the XML path directly via `--preset`:
 
 ```bash
@@ -145,7 +145,7 @@ mastertweak [input] --preset <name|path> [options]
 
 | Option | Description |
 |---|---|
-| `--preset, -p` | Preset name (bundled or in `~/.config/MixAdvice/Presets/`) or path to XML |
+| `--preset, -p` | Preset name (from the preset library, see Preset System) or path to XML |
 | `--output, -o` | Output file path (default: `<input>_master.wav`) |
 | `--bit-depth` | 16, 24, or 32 (default: 24) |
 | `--output-format` | `wav` or `flac` |
@@ -159,6 +159,14 @@ mastertweak [input] --preset <name|path> [options]
 | `--override-limiter-ceiling` | True-peak ceiling in dBTP |
 | `--override-sat-drive` | Saturator drive in dB (0–6) |
 | `-v, --verbose` | Print per-stage details |
+
+Reference-library maintenance (no `--preset` needed):
+
+| Command | Description |
+|---|---|
+| `library import-legacy [--from PATH]` | One-shot, read-only import of the old Python preset-builder database (default `~/.config/MixAdvice/preset_builder.db`) |
+| `library reanalyse [--jobs N]` | Resumable parallel re-analysis of pending tracks; exit 0 = done, 1 = error, 2 = tracks remain |
+| `library supersede --list` | List lossy tracks that have a lossless twin (read-only; applying is done in the GUI). Tracks whose title/artist come only from the file name are never listed |
 
 ### Built-in loudness targets
 
@@ -195,7 +203,9 @@ Presets are MixAdvice-compatible XML files encoding genre-specific targets:
 > exact formulas). The same preset therefore produces different EQ/compression settings
 > on different source material — that's the point.
 
-Preset search order: `<binary dir>/presets/` → `~/.config/MixAdvice/Presets/`.
+Preset lookup: a literal path or `.xml` name is loaded directly; otherwise the name is matched against the library, user dir `~/.local/share/spellbound/presets/` first, then `/usr/share/spellbound/presets/`, then the legacy `~/.config/MixAdvice/Presets/`.
+
+Version 2 presets also carry optional enriched fields (integrated LUFS, true peak, PLR, LRA, per-band width), omitted when absent; version 1 files stay valid.
 
 ---
 
@@ -206,9 +216,10 @@ The Preset Builder dialog (`Manage Presets` button) creates custom presets from 
 1. **Ingest** — drag-and-drop folders; analyses each track (RMS, crest, correlation per band); MP3/OGG files get FFT-based spectral rolloff correction applied before storing. Parallel processing up to hardware concurrency.
 2. **Browse & Tag** — filter by genre/artist, assign tags, play tracks (if file is available on disk), fetch metadata from AcoustID or embedded ID3 tags.
 3. **Auto-Discover** — clusters the library by spectral similarity; proposes preset candidates with suggested names.
-4. **Create Preset** — select a group of tracks; statistical averaging produces `bandRmsDb`, `bandTransientDb`, etc.; export to XML.
+4. **Create Preset** — select a group of tracks (or pick similar tracks from a selection); statistical averaging produces `bandRmsDb`, `bandTransientDb`, etc., plus integrated LUFS, true peak, PLR, LRA and per-band width; export as v2 XML to `~/.local/share/spellbound/presets/`. A hash suffix is added to the file name when sanitisation would change the preset name.
+5. **Bibliothèque** — import the legacy Python database, run the resumable re-analysis, and review lossy tracks that can be superseded by a lossless twin (confirmation required; tracks identified only by their file name are never proposed).
 
-The preset builder stores data in `~/.config/MasterTweak/preset_builder.db` (SQLite), independent of MixAdvice.
+The preset builder stores data in `~/.local/share/spellbound/preset_builder.db` (SQLite, versioned schema with automatic migrations), independent of MixAdvice. Codex is the only preset builder; the old Python `preset-builder` is retired.
 
 ---
 
@@ -244,12 +255,13 @@ core/                      mastertweak_core: pure C++20 static library. No Qt, n
 
 cli/                       CLI11 frontend
 gui/                       Qt6 frontend + MIDI controller + Preset Builder
-preset_builder/            Hexagonal domain (ports & adapters): Track, Preset,
-                           IngestService, StatsService, SimilarityService, ExportService
+preset_builder/            Hexagonal domain (ports & adapters): Track, Preset, SQLite schema
+                           migrations, IngestService, StatsService, SimilarityService,
+                           ExportService, LegacyImportService, ReanalysisService,
+                           SupersedeService, TrackIndex
 tests/                     doctest unit tests
 third_party/               pugixml, miniaudio, CLI11, doctest, picosha2, RtMidi
-presets/                   Genre preset XMLs go here (empty by default — see Run/Preset
-                           System below); searched relative to the binary at runtime
+                           Preset XMLs live in the XDG preset library (see Preset System)
 ```
 
 ---

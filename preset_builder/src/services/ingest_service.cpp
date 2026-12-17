@@ -6,7 +6,8 @@
 
 #include "preset_builder/adapters/embedded_tag_metadata_provider.hpp"
 
-#include "picosha2.h"
+#include "preset_builder/services/sha256_file.hpp"
+#include "preset_builder/services/track_analyzer.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -24,14 +25,6 @@ namespace pb {
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
-static std::string sha256File(const std::string& path) {
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs) throw std::runtime_error("sha256File: cannot open '" + path + "'");
-    std::vector<unsigned char> hash(picosha2::k_digest_size);
-    picosha2::hash256(ifs, hash.begin(), hash.end());
-    return picosha2::bytes_to_hex_string(hash.begin(), hash.end());
-}
-
 static std::string utcNow() {
     const auto now = std::chrono::system_clock::now();
     const std::time_t t = std::chrono::system_clock::to_time_t(now);
@@ -40,20 +33,6 @@ static std::string utcNow() {
     std::ostringstream oss;
     oss << std::put_time(&tm_buf, "%Y-%m-%dT%H:%M:%SZ");
     return oss.str();
-}
-
-static TrackAnalysis toTrackAnalysis(const mt::AnalysisSnapshot& snap) {
-    TrackAnalysis a;
-    for (int i = 0; i < 7; ++i) {
-        const auto si = static_cast<size_t>(i);
-        a.bandRmsDb[si]       = snap.bands[si].avgRmsDb;
-        a.bandCorr[si]        = snap.bands[si].correlation;
-        a.bandTransientDb[si] = snap.bands[si].crestDb;
-    }
-    a.overallRmsDb = snap.overallAvgDb;
-    a.overallCorr  = snap.overallCorr;
-    a.lra          = snap.lraLu;
-    return a;
 }
 
 static bool isAudioExtension(const fs::path& p) {
@@ -205,14 +184,7 @@ IngestReport IngestService::ingest(const std::string& path,
             reportProgress("Failed: " + filename);
             return;
         }
-        const auto snap = mt::analyseFile(*audio);
-        auto analysis   = toTrackAnalysis(snap);
-        if (audio->sourceFormat == mt::SourceFormat::mp3 ||
-            audio->sourceFormat == mt::SourceFormat::ogg) {
-            const auto corr = mt::computeCodecCorrection(*audio);
-            for (size_t j = 0; j < 7; ++j)
-                analysis.bandRmsDb[j] += corr[j];
-        }
+        const auto analysis = analyseAudio(*audio);
 
         // 6. Metadata — serialised (AcoustID + embedded tags, per-field merge)
         std::optional<TrackMetadata> acoustidMeta;
@@ -255,6 +227,8 @@ IngestReport IngestService::ingest(const std::string& path,
         track.fileSize = szEc ? 0 : fileSize;
         track.metadata = meta;
         track.analysis = analysis;
+        track.codec       = codecFromPath(filePath);
+        track.durationSec = durationSeconds(*audio);
         track.addedAt  = utcNow();
         { std::lock_guard lk(mutex); repo.save(track); ++report.added; }
         reportProgress("Ingested: " + filename);
@@ -277,94 +251,6 @@ IngestReport IngestService::ingest(const std::string& path,
                 std::lock_guard lk(mutex);
                 ++report.failed;
                 report.errors.emplace_back(files[i].string(), "unknown error");
-            }
-        }
-    };
-
-    std::vector<std::thread> threads;
-    threads.reserve(nThreads);
-    for (unsigned t = 0; t < nThreads; ++t)
-        threads.emplace_back(workerFn);
-    for (auto& t : threads) t.join();
-
-    if (cancel && cancel->load(std::memory_order_relaxed))
-        report.cancelled = true;
-
-    if (progress) progress(1.f, report.cancelled ? "Cancelled" : "Done");
-    return report;
-}
-
-ReanalyseReport IngestService::reanalyse(TrackRepository&     repo,
-                                          mt::ProgressCallback progress,
-                                          std::atomic<bool>*   cancel) const {
-    ReanalyseReport report;
-    const auto tracks = repo.search({});
-
-    if (tracks.empty()) {
-        if (progress) progress(1.f, "Done");
-        return report;
-    }
-
-    const float    total    = static_cast<float>(tracks.size());
-    const unsigned nThreads = std::max(1u, std::thread::hardware_concurrency());
-    std::atomic<size_t> nextIndex{0};
-    std::atomic<size_t> doneCount{0};
-    std::mutex          mutex;
-
-    auto reportProgress = [&](const std::string& msg) {
-        const size_t n = doneCount.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (progress) progress(static_cast<float>(n) / total, msg);
-    };
-
-    auto processTrack = [&](size_t i) {
-        const Track& track    = tracks[i];
-        const std::string filename = fs::path(track.path).filename().string();
-
-        if (!fs::exists(track.path)) {
-            { std::lock_guard lk(mutex); ++report.skippedMissing; }
-            reportProgress("Missing: " + filename);
-            return;
-        }
-
-        std::string err;
-        const auto audio = mt::readAudioFile(track.path, &err);
-        if (!audio) {
-            const std::string msg = "Read failed: " + err;
-            { std::lock_guard lk(mutex); ++report.failed; report.errors.emplace_back(track.path, msg); }
-            reportProgress("Failed: " + filename);
-            return;
-        }
-
-        const auto snap    = mt::analyseFile(*audio);
-        auto       analysis = toTrackAnalysis(snap);
-        if (audio->sourceFormat == mt::SourceFormat::mp3 ||
-            audio->sourceFormat == mt::SourceFormat::ogg) {
-            const auto corr = mt::computeCodecCorrection(*audio);
-            for (size_t j = 0; j < 7; ++j)
-                analysis.bandRmsDb[j] += corr[j];
-        }
-
-        Track updated    = track;
-        updated.analysis = analysis;
-        { std::lock_guard lk(mutex); repo.save(updated); ++report.updated; }
-        reportProgress("Reanalysed: " + filename);
-    };
-
-    auto workerFn = [&]() noexcept {
-        while (true) {
-            if (cancel && cancel->load(std::memory_order_relaxed)) break;
-            const size_t i = nextIndex.fetch_add(1, std::memory_order_relaxed);
-            if (i >= tracks.size()) break;
-            try {
-                processTrack(i);
-            } catch (const std::exception& ex) {
-                std::lock_guard lk(mutex);
-                ++report.failed;
-                report.errors.emplace_back(tracks[i].path, ex.what());
-            } catch (...) {
-                std::lock_guard lk(mutex);
-                ++report.failed;
-                report.errors.emplace_back(tracks[i].path, "unknown error");
             }
         }
     };

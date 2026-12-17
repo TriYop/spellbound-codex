@@ -1,8 +1,10 @@
 #include "CreatePresetTab.h"
+#include "audioplugins/common/analysis/SpellboundPaths.h"
 #include "AutoDiscoverDialog.h"
 #include "PresetBuilderCtx.h"
 #include "utils.h"
 
+#include "preset_builder/adapters/in_memory_track_index.hpp"
 #include "preset_builder/services/export_service.hpp"
 #include "preset_builder/services/stats_service.hpp"
 
@@ -16,6 +18,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -88,6 +91,13 @@ CreatePresetTab::CreatePresetTab(PresetBuilderCtx& ctx, QWidget* parent)
         btnRow->addWidget(selAll);
         btnRow->addWidget(deselAll);
         btnRow->addStretch();
+        similarCount_ = new QSpinBox(left);
+        similarCount_->setRange(1, 500);
+        similarCount_->setValue(20);
+        auto* similar = new QPushButton(QString::fromUtf8("Sélectionner les pistes proches"), left);
+        btnRow->addWidget(similarCount_);
+        btnRow->addWidget(similar);
+        connect(similar, &QPushButton::clicked, this, &CreatePresetTab::onSelectSimilar);
         lv->addLayout(btnRow);
 
         // Track table (checkbox + title + artist + genre)
@@ -244,6 +254,22 @@ void CreatePresetTab::populateTrackTable(const std::vector<pb::Track>& tracks) {
     trackTable_->blockSignals(false);
 }
 
+void CreatePresetTab::onSelectSimilar() {
+    if (selectedHashes_.empty()) {
+        QMessageBox::information(this, QString::fromUtf8("Pistes proches"),
+            QString::fromUtf8("Cochez d'abord quelques pistes de référence."));
+        return;
+    }
+    std::vector<pb::TrackId> seeds;
+    for (const auto& h : selectedHashes_) seeds.push_back({h});
+    const pb::InMemoryTrackIndex index(ctx_.tracks.search({}));
+    for (const auto& n : index.nearestToSelection(seeds, static_cast<size_t>(similarCount_->value())))
+        selectedHashes_.insert(n.id.hash);
+    populateTrackTable(displayedTracks_);
+    statsDebounce_->start();
+    updateExportButtons();
+}
+
 void CreatePresetTab::onSelectionChanged() {
     const QString dash = QString::fromUtf8("\xe2\x80\x94");
     const auto sel = selectedTracks();
@@ -299,12 +325,6 @@ void CreatePresetTab::updateExportButtons() {
 }
 
 void CreatePresetTab::doExport(const std::string& outputPath) {
-    pb::PresetStats stats;
-    {
-        pb::StatsService svc;
-        stats = svc.compute(selectedTracks());
-    }
-
     pb::Preset preset;
     preset.id.uuid     = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     preset.name        = nameEdit_->text().trimmed().toStdString();
@@ -314,7 +334,7 @@ void CreatePresetTab::doExport(const std::string& outputPath) {
 
     try {
         pb::ExportService exp;
-        exp.exportXml(preset, stats, outputPath);
+        exp.exportPresetTo(preset, selectedTracks(), outputPath);
         ctx_.presets.save(preset);
         exportStatusLbl_->setText(
             QString("Exported \xe2\x86\x92 %1").arg(QString::fromStdString(outputPath)));
@@ -324,11 +344,25 @@ void CreatePresetTab::doExport(const std::string& outputPath) {
 }
 
 void CreatePresetTab::onExportDefault() {
-    const QString dir = QDir::homePath() + "/.config/MixAdvice/Presets";
-    QDir().mkpath(dir);
-    const std::string stem = gui::sanitizePresetName(nameEdit_->text().toStdString());
-    const std::string path = (dir + "/" + QString::fromStdString(stem) + ".xml").toStdString();
-    doExport(path);
+    pb::Preset preset;
+    preset.id.uuid     = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+    preset.name        = nameEdit_->text().trimmed().toStdString();
+    preset.description = descEdit_->text().trimmed().toStdString();
+    for (const auto& h : selectedHashes_)
+        preset.trackIds.push_back(pb::TrackId{h});
+
+    try {
+        pb::ExportService exp;
+        const std::string path = exp.exportPreset(
+            preset, selectedTracks(),
+            audioplugins::common::analysis::currentDirs().userPresets().string());
+        ctx_.presets.save(preset);
+        exportStatusLbl_->setText(
+            QString("Exported \xe2\x86\x92 %1").arg(QString::fromStdString(path)));
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, "Export failed", e.what());
+        return;
+    }
     emit presetExported();
 }
 

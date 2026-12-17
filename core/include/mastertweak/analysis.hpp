@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -18,6 +19,7 @@ struct BandStats {
     float p95RmsDb    = -100.f;  // 95th-percentile of per-block RMS (dBFS); raw blocks, cf. peakRmsDb which uses 100ms-smoothed RMS
     float correlation =    1.f;  // integrated Pearson L/R correlation [-1, 1]
     float crestDb     =    0.f;  // average crest factor (peak/RMS) in dB
+    std::optional<float> widthDb;    // side/mid energy ratio in dB within the band; nullopt = silent
 };
 
 struct AnalysisSnapshot {
@@ -32,6 +34,8 @@ struct AnalysisSnapshot {
     float overallPeakDb = -100.f;  // broadband peak-hold smoothed RMS
     float overallCorr   =    1.f;  // broadband integrated Pearson L/R
     float lraLu         =    0.f;  // EBU R128 Loudness Range (LU); 0 = unknown/silence
+    // Absent (nullopt) at or below the silence floors, mirroring Common's snapshot.
+    std::optional<float> integratedLufs, shortTermLufs, plrDb, truePeakDbtp;
 };
 
 // Analyse a whole audio file offline.

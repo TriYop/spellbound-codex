@@ -185,6 +185,10 @@ void IngestTab::setRunning(bool running) {
 }
 
 bool IngestTab::isWorkerRunning() const { return worker_->isRunning(); }
-void IngestTab::waitForWorker()          { if (worker_->isRunning()) worker_->wait(); }
+void IngestTab::waitForWorker() {
+    if (!worker_->isRunning()) return;
+    worker_->requestStop();
+    worker_->wait();
+}
 
 } // namespace gui

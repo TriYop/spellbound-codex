@@ -103,3 +103,40 @@ TEST_CASE("loadPreset: loads a real MixAdvice preset if available") {
     CHECK(p->name == "Fest-Noz");
     CHECK(p->overallRmsDb == doctest::Approx(-17.f));
 }
+
+#include "audioplugins/common/analysis/SpellboundPaths.h"
+
+TEST_CASE("resolve_preset_finds_user_dir_then_system") {
+    namespace an = audioplugins::common::analysis;
+    const auto root = fs::temp_directory_path() / "mt_resolve_dirs";
+    fs::remove_all(root);
+    an::SpellboundDirs dirs;
+    dirs.userRoot   = root / "user";
+    dirs.systemRoot = root / "system";
+    fs::create_directories(dirs.userPresets());
+    fs::create_directories(dirs.systemPresets());
+
+    auto xml = [](const char* name, const char* desc) {
+        return std::string("<MixAdvicePreset name=\"") + name + "\" description=\"" + desc + "\">"
+               "<BandRmsDb sub=\"-20\" lows=\"-20\" lomid=\"-20\" mids=\"-20\" himid=\"-20\" highs=\"-20\" air=\"-20\"/>"
+               "<BandMinCorr sub=\"0.5\" lows=\"0.5\" lomid=\"0.5\" mids=\"0.5\" himid=\"0.5\" highs=\"0.5\" air=\"0.5\"/>"
+               "<BandTransientDb sub=\"3\" lows=\"3\" lomid=\"3\" mids=\"3\" himid=\"3\" highs=\"3\" air=\"3\"/>"
+               "<Overall rmsDb=\"-18\" minCorr=\"0.6\"/></MixAdvicePreset>";
+    };
+    std::ofstream(dirs.systemPresets() / "shared.xml") << xml("Shared", "system");
+    std::ofstream(dirs.userPresets()   / "shared.xml") << xml("Shared", "user");
+    std::ofstream(dirs.systemPresets() / "only_sys.xml") << xml("OnlySys", "system");
+
+    const auto shared = mt::resolvePreset("Shared", dirs);
+    REQUIRE(shared.has_value());
+    CHECK(shared->description == "user");
+    const auto sys = mt::resolvePreset("OnlySys", dirs);
+    REQUIRE(sys.has_value());
+    CHECK(sys->description == "system");
+    CHECK_FALSE(mt::resolvePreset("Nope", dirs).has_value());
+
+    const auto all = mt::enumeratePresets(dirs);
+    CHECK(all.size() == 2);
+
+    fs::remove_all(root);
+}

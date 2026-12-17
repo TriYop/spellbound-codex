@@ -14,6 +14,7 @@ public:
     std::vector<Track>    tracksFor(const PresetId& id) const override;
     void                  save(const Preset& preset) override;
     void                  remove(const PresetId& id) override;
+    void                  replaceTrackInPresets(const TrackId& from, const TrackId& to) override;
 
 private:
     Database& db_;

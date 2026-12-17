@@ -165,3 +165,60 @@ TEST_CASE("SimilarityService::suggestName: fallback when no metadata") {
     std::string name = SimilarityService::suggestName(tracks, 3);
     CHECK(name == "Group 3");
 }
+
+// ---------------------------------------------------------------------------
+// Enriched distance: new terms only when BOTH tracks have the data.
+// By hand: identical-otherwise tracks => base 0, so d = sqrt(term^2).
+// ---------------------------------------------------------------------------
+
+TEST_CASE("distance_unchanged_when_new_fields_absent") {
+    TrackAnalysis a = makeAnalysis(0.f);
+    TrackAnalysis b = makeTiltedAnalysis();
+    // One-sided data must not change anything.
+    a.plrDb = 12.f;
+    a.integratedLufs = -14.f;
+    a.lra = 5.f;
+    a.bandWidthDb[0] = 3.f;
+    CHECK(SimilarityService::distance(a, b) == doctest::Approx(std::sqrt(0.7f)).epsilon(0.001f));
+}
+
+TEST_CASE("distance_grows_with_plr_gap") {
+    TrackAnalysis a = makeAnalysis(0.f);
+    TrackAnalysis b = a;
+    a.plrDb = 10.f;
+    b.plrDb = 20.f;  // +10 dB => (10/10)^2 = 1
+    CHECK(SimilarityService::distance(a, b) == doctest::Approx(1.f));
+    // With a non-zero base: sqrt(0.7 + 1)
+    TrackAnalysis c = makeTiltedAnalysis();
+    TrackAnalysis d = c;
+    c.plrDb = 10.f;
+    d.plrDb = 20.f;
+    CHECK(SimilarityService::distance(makeAnalysis(0.f), makeAnalysis(0.f)) == doctest::Approx(0.f));
+    CHECK(SimilarityService::distance(c, d) == doctest::Approx(0.f + 1.f));
+    c.plrDb = 10.f;
+    TrackAnalysis e = makeAnalysis(0.f);
+    e.plrDb = 20.f;
+    TrackAnalysis f = makeTiltedAnalysis();
+    f.plrDb = 10.f;
+    CHECK(SimilarityService::distance(e, f) ==
+          doctest::Approx(std::sqrt(0.7f + 1.f)).epsilon(0.001f));
+}
+
+TEST_CASE("distance_lra_and_lufs_terms") {
+    TrackAnalysis a = makeAnalysis(0.f), b = a;
+    a.lra = 3.f;  b.lra = 13.f;
+    CHECK(SimilarityService::distance(a, b) == doctest::Approx(1.f));
+    a.lra = 0.f;  // absent on one side => ignored
+    CHECK(SimilarityService::distance(a, b) == doctest::Approx(0.f));
+    a.integratedLufs = -14.f;  b.integratedLufs = -24.f;
+    CHECK(SimilarityService::distance(a, b) == doctest::Approx(1.f));
+}
+
+TEST_CASE("distance_width_is_one_averaged_term_over_common_bands") {
+    TrackAnalysis a = makeAnalysis(0.f), b = a;
+    a.bandWidthDb[0] = 5.f;  b.bandWidthDb[0] = 15.f;  // |d|/20 = 0.5
+    a.bandWidthDb[1] = 5.f;  b.bandWidthDb[1] = 15.f;  // 0.5
+    a.bandWidthDb[2] = 5.f;                            // b absent => not common
+    // mean 0.5 -> term 0.25 -> d = 0.5
+    CHECK(SimilarityService::distance(a, b) == doctest::Approx(0.5f));
+}

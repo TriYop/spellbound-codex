@@ -15,6 +15,7 @@ class IngestTab;
 class BrowseTab;
 class CreatePresetTab;
 class ManagePresetsTab;
+class LibraryTab;
 class TransportWidget;
 
 class PresetBuilderDialog : public QDialog {
@@ -24,8 +25,10 @@ public:
                                  QWidget* parent = nullptr);
     ~PresetBuilderDialog() override;
 
+    void done(int result) override;  // stops workers before the dialog is hidden
+
 signals:
-    // Emitted when a preset is exported to ~/.config/MixAdvice/Presets/ so
+    // Emitted when a preset is exported to the Spellbound user presets dir so
     // PresetSelector can refresh.
     void presetExported();
 
@@ -34,9 +37,12 @@ protected:
 
 private slots:
     void onIngesting(bool active);
+    void onLibraryBusy(bool active);
 
 private:
     void buildUi();
+    void setWorkerBusy(QWidget* owner, bool active);
+    void stopWorkers();
     void onPresetExported();
 
     std::string              execDir_;
@@ -47,6 +53,7 @@ private:
     BrowseTab*        browseTab_  = nullptr;
     CreatePresetTab*  createTab_  = nullptr;
     ManagePresetsTab* manageTab_  = nullptr;
+    LibraryTab*       libraryTab_ = nullptr;
     TransportWidget*  transport_  = nullptr;
 };
 

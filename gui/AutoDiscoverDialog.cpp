@@ -1,4 +1,5 @@
 #include "AutoDiscoverDialog.h"
+#include "audioplugins/common/analysis/SpellboundPaths.h"
 #include "PresetBuilderCtx.h"
 #include "utils.h"
 
@@ -332,15 +333,10 @@ void AutoDiscoverDialog::onSavePreset() {
     for (const auto& t : grp.tracks)
         preset.trackIds.push_back(t.id);
 
-    pb::StatsService statsSvc;
-    const pb::PresetStats stats = statsSvc.compute(grp.tracks);
-
-    const std::string outputPath = buildOutputPath(name.toStdString());
-
     try {
-        QDir().mkpath(QDir::homePath() + "/.config/MixAdvice/Presets");
         pb::ExportService exp;
-        exp.exportXml(preset, stats, outputPath);
+        exp.exportPreset(preset, grp.tracks,
+                         audioplugins::common::analysis::currentDirs().userPresets().string());
         ctx_.presets.save(preset);
     } catch (const std::exception& e) {
         QMessageBox::critical(this, "Export failed", e.what());
@@ -372,11 +368,6 @@ void AutoDiscoverDialog::selectNextUnsaved() {
     }
 }
 
-std::string AutoDiscoverDialog::buildOutputPath(const std::string& name) const {
-    return (QDir::homePath() + "/.config/MixAdvice/Presets/"
-            + QString::fromStdString(gui::sanitizePresetName(name))
-            + ".xml").toStdString();
-}
 
 void AutoDiscoverDialog::closeEvent(QCloseEvent* event) {
     // Wait for any running discovery to complete before closing,

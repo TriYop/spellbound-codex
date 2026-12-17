@@ -12,7 +12,7 @@ QT_END_NAMESPACE
 
 namespace gui {
 
-// Combo box that lists all available presets (bundled + ~/.config/MixAdvice/Presets/).
+// Combo box that lists all available presets (Spellbound preset library).
 // Also provides an "Open…" button for loading a preset from an arbitrary XML file.
 class PresetSelector : public QWidget {
     Q_OBJECT
